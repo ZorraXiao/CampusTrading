@@ -1,0 +1,5 @@
+# 跑腿模块运行依赖（公共 requirements 由成员 7 统一维护，这里单独声明）
+# PyMySQL 连接 MySQL 8.0 的 caching_sha2_password 认证需要 cryptography
+sqlalchemy==2.1.9
+pymysql==1.2.4
+cryptography==50.0.2
