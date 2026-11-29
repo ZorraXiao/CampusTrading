@@ -1,12 +1,17 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Path, Query
+from fastapi import APIRouter, File, Form, Path, Query, Response, UploadFile
 from pydantic import AfterValidator
 
 from app.core.response import ApiResponse, success_response
-from app.modules.lost_found import service
+from app.modules.lost_found import image_upload, service
 from app.modules.lost_found.dependencies import CurrentUserId, OptionalUserId, SessionDep
 from app.modules.lost_found.schema import (
+    Contact,
+    Description,
+    ItemName,
+    ItemType,
+    Location,
     LostFoundCreate,
     LostFoundFilters,
     LostFoundItem,
@@ -87,6 +92,57 @@ def create_lost_found_item(
     session: SessionDep,
 ) -> ApiResponse[LostFoundItem]:
     return success_response(service.create_item(session, user_id, payload))
+
+
+@router.post(
+    "/with-image",
+    status_code=201,
+    response_model=ApiResponse[LostFoundItem],
+    summary="发布带照片的寻物或拾物信息",
+    responses={
+        **_auth_errors,
+        413: {"model": ApiResponse[None], "description": "文件超过 5 MB"},
+        415: {"model": ApiResponse[None], "description": "无效或不支持的图片格式"},
+    },
+)
+def create_lost_found_item_with_image(
+    user_id: CurrentUserId,
+    session: SessionDep,
+    item_type: Annotated[ItemType, Form()],
+    item_name: Annotated[ItemName, Form()],
+    location: Annotated[Location, Form()],
+    contact_info: Annotated[Contact, Form()],
+    description: Annotated[Description, Form()],
+    image: Annotated[UploadFile, File()],
+) -> ApiResponse[LostFoundItem]:
+    payload = LostFoundCreate(
+        item_type=item_type,
+        item_name=item_name,
+        location=location,
+        contact_info=contact_info,
+        description=description,
+    )
+    return success_response(
+        service.create_item(session, user_id, payload, image=image_upload.validate(image.file))
+    )
+
+
+@router.get(
+    "/{item_id}/image",
+    response_class=Response,
+    summary="查看公开失物照片",
+    responses={
+        200: {"content": dict.fromkeys(image_upload.CONTENT_TYPES.values(), {})},
+        404: _not_found,
+    },
+)
+def get_lost_found_image(item_id: ItemId, session: SessionDep) -> Response:
+    content, content_type = service.get_item_image(session, int(item_id))
+    return Response(
+        content,
+        media_type=content_type,
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.get(

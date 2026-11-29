@@ -82,9 +82,22 @@ def _utc_now_for_mysql() -> datetime:
     return now.replace(tzinfo=None, microsecond=now.microsecond // 1_000 * 1_000)
 
 
-def create_item(session: Session, user_id: int, payload: LostFoundCreate) -> LostFoundItem:
+def get_item_image(session: Session, item_id: int) -> tuple[bytes, str]:
+    row = repository.get_item_image(session, item_id)
+    if row is None:
+        raise AppError("LOST_FOUND_NOT_FOUND", 404, "图片不存在或不可见")
+    return row["image_data"], row["image_content_type"]
+
+
+def create_item(
+    session: Session,
+    user_id: int,
+    payload: LostFoundCreate,
+    *,
+    image: tuple[bytes, str] | None = None,
+) -> LostFoundItem:
     if payload.image_url is not None:
-        raise AppError("VALIDATION_ERROR", 422, "图片存储尚未接入，请先移除图片再发布")
+        raise AppError("VALIDATION_ERROR", 422, "请通过带图发布接口上传图片文件")
 
     now = _utc_now_for_mysql()
     values = payload.model_dump(exclude={"image_url"})
@@ -96,6 +109,8 @@ def create_item(session: Session, user_id: int, payload: LostFoundCreate) -> Los
         moderation_status="normal",
         is_deleted=False,
     )
+    if image is not None:
+        values.update(image_data=image[0], image_content_type=image[1])
     with _write_transaction(session):
         item_id = repository.insert_item(session, values)
         return get_item(session, item_id, show_contact=True)

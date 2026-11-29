@@ -1,5 +1,16 @@
-from sqlalchemy import BigInteger, Boolean, Column, DateTime, Integer, MetaData, String, Table, Text
-from sqlalchemy.dialects.mysql import BIGINT, DATETIME
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Column,
+    DateTime,
+    Integer,
+    LargeBinary,
+    MetaData,
+    String,
+    Table,
+    Text,
+)
+from sqlalchemy.dialects.mysql import BIGINT, DATETIME, MEDIUMBLOB
 
 metadata = MetaData()
 unsigned_id = BigInteger().with_variant(BIGINT(unsigned=True), "mysql")
@@ -15,6 +26,8 @@ lost_found_items = Table(
     Column("location", String(100), nullable=False),
     Column("contact_info", String(100), nullable=False),
     Column("description", Text, nullable=False),
+    Column("image_content_type", String(32)),
+    Column("image_data", LargeBinary().with_variant(MEDIUMBLOB(), "mysql")),
     Column("status", String(9), nullable=False),
     Column("resolved_at", utc_timestamp),
     Column("created_at", utc_timestamp, nullable=False),

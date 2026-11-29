@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
@@ -8,6 +9,7 @@ from pydantic import (
     Field,
     StringConstraints,
     field_validator,
+    model_validator,
     with_config,
 )
 from typing_extensions import TypedDict
@@ -47,7 +49,7 @@ class LostFoundCreate(BaseModel):
     contact_info: Contact
     description: Description
     image_url: str | None = Field(
-        default=None, description="当前版本支持省略或传 null。图片存储接入后支持实际图片地址。"
+        default=None, description="无图发布可省略或传 null。带图请使用 /with-image 上传文件。"
     )
 
 
@@ -68,11 +70,18 @@ class LostFoundItem(BaseModel):
     location: str
     contact_info: str | None = None
     description: str
-    image_url: None = None
+    image_url: str | None = None
     status: ItemStatus
     resolved_at: AwareDatetime | None
     created_at: AwareDatetime
     updated_at: AwareDatetime
+
+    @model_validator(mode="before")
+    @classmethod
+    def set_image_url(cls, value: object) -> object:
+        if isinstance(value, Mapping) and value.get("has_image"):
+            return {**value, "image_url": f"/api/v1/lost-found/{value['id']}/image"}
+        return value
 
     @field_validator("id", "publisher_id", mode="before")
     @classmethod

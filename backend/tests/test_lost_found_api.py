@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from io import BytesIO
 from threading import Barrier
 from typing import Annotated
 
@@ -7,11 +8,12 @@ import pytest
 from fastapi import FastAPI, HTTPException, Security
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import register_exception_handlers
-from app.modules.lost_found import service
+from app.modules.lost_found import image_upload, service
 from app.modules.lost_found.dependencies import bearer, get_lost_found_session, get_optional_user_id
 from app.modules.lost_found.model import lost_found_items, metadata, publishers
 from app.modules.lost_found.router import personal_router, router
@@ -365,15 +367,66 @@ def test_publish_accepts_frontend_empty_image_field(lost_found_client):
     assert detail.json()["data"]["image_url"] is None
 
 
-def test_publish_reports_pending_image_storage_without_writing_item(lost_found_client):
+def test_json_publish_requires_file_upload_instead_of_image_url(lost_found_client):
     response = lost_found_client.post(
         LIST_PATH, headers=OWNER, json={**GOOD_PAYLOAD, "image_url": "data:image/png;base64,AQ=="}
     )
     assert response.status_code == 422
     assert response.json()["code"] == "VALIDATION_ERROR"
-    assert "图片存储尚未接入" in response.json()["message"]
+    assert "上传图片文件" in response.json()["message"]
     listing = lost_found_client.get(LIST_PATH, params={"keyword": "校园卡测试"})
     assert listing.json()["data"]["total"] == 0
+
+
+def test_publish_photo_and_keep_it_visible_after_resolution(lost_found_client):
+    with BytesIO() as buffer:
+        Image.new("RGB", (8, 8), "blue").save(buffer, "PNG")
+        photo = buffer.getvalue()
+    response = lost_found_client.post(
+        f"{LIST_PATH}/with-image",
+        headers=OWNER,
+        data=GOOD_PAYLOAD,
+        files={"image": ("campus-card.jpg", photo, "image/jpeg")},
+    )
+    assert response.status_code == 201, response.text
+    created = response.json()["data"]
+    detail_url = f"{LIST_PATH}/{created['id']}"
+    image_url = f"{detail_url}/image"
+    assert created["image_url"] == image_url
+    assert created["item_name"] == GOOD_PAYLOAD["item_name"].strip()
+    listing = lost_found_client.get(LIST_PATH, params={"keyword": "校园卡测试"})
+    assert listing.json()["data"]["items"][0]["image_url"] == image_url
+    resolved = lost_found_client.patch(f"{detail_url}/resolve", headers=OWNER)
+    assert resolved.json()["data"]["image_url"] == image_url
+    result = lost_found_client.get(image_url)
+    assert result.status_code == 200
+    assert result.headers["content-type"] == "image/png"
+    assert result.headers["cache-control"] == "no-store"
+    assert result.content == photo
+
+
+@pytest.mark.parametrize(
+    ("headers", "photo", "status"),
+    [({}, b"invalid", 401), (OWNER, b"invalid", 415), (OWNER, b"0" * 33, 413)],
+)
+def test_publish_rejects_invalid_upload_without_creating_item(
+    lost_found_client, monkeypatch, headers, photo, status
+):
+    monkeypatch.setattr(image_upload, "MAX_FILE_BYTES", 32)
+    response = lost_found_client.post(
+        f"{LIST_PATH}/with-image",
+        headers=headers,
+        data=GOOD_PAYLOAD,
+        files={"image": ("test.png", photo, "image/png")},
+    )
+    assert response.status_code == status
+    listing = lost_found_client.get(LIST_PATH, params={"keyword": "校园卡测试"})
+    assert listing.json()["data"]["total"] == 0
+
+
+def test_photo_endpoint_hides_no_photo_moderated_and_deleted_items(lost_found_client):
+    for item_id in [201, 204, 205]:
+        assert lost_found_client.get(f"{LIST_PATH}/{item_id}/image").status_code == 404
 
 
 def test_concurrent_resolve_updates_the_record_once(lost_found_client):

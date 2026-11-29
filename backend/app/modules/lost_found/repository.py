@@ -21,6 +21,7 @@ _visible_to_owner = (
         items.item_name,
         items.location,
         items.description,
+        (_normal & items.image_content_type.is_not(None)).label("has_image"),
         items.status,
         items.resolved_at,
         items.created_at,
@@ -78,6 +79,13 @@ def get_item(session: Session, item_id: int, *, show_contact: bool = False) -> R
 
 def get_personal_item(session: Session, item_id: int) -> RowMapping | None:
     query = _personal_items.where(items.id == item_id)
+    return session.execute(query).mappings().one_or_none()
+
+
+def get_item_image(session: Session, item_id: int) -> RowMapping | None:
+    query = select(items.image_data, items.image_content_type).where(
+        items.id == item_id, _not_deleted, _normal, items.image_content_type.is_not(None)
+    )
     return session.execute(query).mappings().one_or_none()
 
 
