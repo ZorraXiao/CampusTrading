@@ -1,0 +1,126 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import datetime
+
+from sqlalchemy import Select, func, or_, select, update
+from sqlalchemy.orm import Session
+
+from app.modules.errand.models import Errand
+
+
+def _visible(stmt: Select) -> Select:
+    return stmt.where(
+        Errand.is_deleted.is_(False),
+        Errand.moderation_status == "normal",
+    )
+
+
+def get_by_id(db: Session, errand_id: int) -> Errand | None:
+    stmt = _visible(select(Errand).where(Errand.id == errand_id))
+    return db.scalars(stmt).first()
+
+
+def paginate(
+    db: Session,
+    *,
+    page: int,
+    page_size: int,
+    statuses: Sequence[str],
+    keyword: str | None = None,
+    publisher_id: int | None = None,
+    accepter_id: int | None = None,
+    order_by: Sequence,
+) -> tuple[list[Errand], int]:
+    conditions = [
+        Errand.is_deleted.is_(False),
+        Errand.moderation_status == "normal",
+        Errand.status.in_(statuses),
+    ]
+    if publisher_id is not None:
+        conditions.append(Errand.publisher_id == publisher_id)
+    if accepter_id is not None:
+        conditions.append(Errand.accepter_id == accepter_id)
+    if keyword:
+        pattern = f"%{keyword}%"
+        conditions.append(
+            or_(
+                Errand.start_location.like(pattern),
+                Errand.end_location.like(pattern),
+                Errand.item_desc.like(pattern),
+            )
+        )
+
+    total = db.scalar(select(func.count()).select_from(Errand).where(*conditions)) or 0
+    stmt = (
+        select(Errand)
+        .where(*conditions)
+        .order_by(*order_by)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    items = list(db.scalars(stmt).all())
+    return items, total
+
+
+def create(db: Session, errand: Errand) -> Errand:
+    db.add(errand)
+    db.commit()
+    return errand
+
+
+def accept_atomic(db: Session, errand_id: int, user_id: int, now: datetime) -> int:
+    """原子接单：只有 pending 且未被接取的任务能被更新，返回受影响行数。"""
+    stmt = (
+        update(Errand)
+        .where(
+            Errand.id == errand_id,
+            Errand.is_deleted.is_(False),
+            Errand.moderation_status == "normal",
+            Errand.status == "pending",
+            Errand.accepter_id.is_(None),
+            Errand.publisher_id != user_id,
+        )
+        .values(
+            accepter_id=user_id,
+            status="in_progress",
+            accepted_at=now,
+        )
+    )
+    return db.execute(stmt).rowcount
+
+
+def deliver_atomic(db: Session, errand_id: int, user_id: int, now: datetime) -> int:
+    stmt = (
+        update(Errand)
+        .where(
+            Errand.id == errand_id,
+            Errand.is_deleted.is_(False),
+            Errand.moderation_status == "normal",
+            Errand.status == "in_progress",
+            Errand.accepter_id == user_id,
+        )
+        .values(
+            status="pending_confirm",
+            delivered_at=now,
+        )
+    )
+    return db.execute(stmt).rowcount
+
+
+def complete_atomic(db: Session, errand_id: int, user_id: int, now: datetime) -> int:
+    stmt = (
+        update(Errand)
+        .where(
+            Errand.id == errand_id,
+            Errand.is_deleted.is_(False),
+            Errand.moderation_status == "normal",
+            Errand.status == "pending_confirm",
+            Errand.publisher_id == user_id,
+        )
+        .values(
+            status="completed",
+            completed_at=now,
+        )
+    )
+    return db.execute(stmt).rowcount

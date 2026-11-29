@@ -1,0 +1,193 @@
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Path, Query, status
+from sqlalchemy.orm import Session
+
+from app.core.response import ApiResponse, success_response
+from app.modules.errand import service
+from app.modules.errand.database import get_db
+from app.modules.errand.dependencies import get_current_user, get_optional_user
+from app.modules.errand.models import User
+from app.modules.errand.schemas import (
+    ErrandCreateInput,
+    ErrandDetail,
+    ErrandPage,
+    ErrandStatus,
+    HallStatus,
+    SortField,
+    SortOrder,
+)
+
+router = APIRouter(tags=["Errands"])
+
+COMMON_ERROR_RESPONSES = {
+    401: {"model": ApiResponse[None], "description": "未登录或身份无效"},
+    403: {"model": ApiResponse[None], "description": "权限不足或账号停用"},
+    404: {"model": ApiResponse[None], "description": "跑腿任务不存在或不可见"},
+    409: {"model": ApiResponse[None], "description": "重复接单或当前状态不允许操作"},
+}
+
+
+@router.get(
+    "",
+    response_model=ApiResponse[ErrandPage],
+    summary="任务大厅",
+    description="公开任务大厅，仅展示待接单与进行中的任务，支持关键词检索与分页。",
+)
+def list_errands(
+    page: Annotated[int, Query(ge=1, description="页码，从 1 开始")] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    keyword: Annotated[str | None, Query(max_length=100)] = None,
+    status_filter: Annotated[HallStatus | None, Query(alias="status")] = None,
+    sort: SortField = "created_at",
+    order: SortOrder = "desc",
+    db: Session = Depends(get_db),
+):
+    keyword_value = keyword.strip() if keyword else None
+    data = service.list_hall(
+        db,
+        page=page,
+        page_size=page_size,
+        keyword=keyword_value,
+        status=status_filter,
+        sort=sort,
+        order=order,
+    )
+    return success_response(data=data)
+
+
+@router.post(
+    "",
+    response_model=ApiResponse[ErrandDetail],
+    status_code=status.HTTP_201_CREATED,
+    summary="发布跑腿任务",
+    description="发布后任务状态为待接单；联系方式省略时使用当前用户手机号快照。",
+    responses=COMMON_ERROR_RESPONSES,
+)
+def create_errand(
+    payload: ErrandCreateInput,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return success_response(
+        data=service.create(db, user, payload),
+        message="发布成功",
+    )
+
+
+@router.get(
+    "/mine",
+    response_model=ApiResponse[ErrandPage],
+    summary="我的发布",
+    description="查看本人发布的全部跑腿任务（含历史状态）。",
+    responses=COMMON_ERROR_RESPONSES,
+)
+def list_my_errands(
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    status_filter: Annotated[ErrandStatus | None, Query(alias="status")] = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    data = service.list_mine(
+        db,
+        user=user,
+        page=page,
+        page_size=page_size,
+        status=status_filter,
+    )
+    return success_response(data=data)
+
+
+@router.get(
+    "/accepted",
+    response_model=ApiResponse[ErrandPage],
+    summary="我的接单任务",
+    description="查看本人接取的全部跑腿任务（含已完成的历史记录）。",
+    responses=COMMON_ERROR_RESPONSES,
+)
+def list_accepted_errands(
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    status_filter: Annotated[ErrandStatus | None, Query(alias="status")] = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    data = service.list_accepted(
+        db,
+        user=user,
+        page=page,
+        page_size=page_size,
+        status=status_filter,
+    )
+    return success_response(data=data)
+
+
+@router.get(
+    "/{errand_id}",
+    response_model=ApiResponse[ErrandDetail],
+    summary="任务详情",
+    description="公开查看任务详情；联系方式仅发布者/接单人可见，已完成任务全部隐藏。",
+    responses=COMMON_ERROR_RESPONSES,
+)
+def get_errand_detail(
+    errand_id: Annotated[int, Path(gt=0)],
+    viewer: User | None = Depends(get_optional_user),
+    db: Session = Depends(get_db),
+):
+    viewer_id = viewer.id if viewer else None
+    return success_response(data=service.get_detail(db, errand_id, viewer_id))
+
+
+@router.post(
+    "/{errand_id}/accept",
+    response_model=ApiResponse[ErrandDetail],
+    summary="接单",
+    description="仅待接单任务可接取；并发接单只有一人成功，其余返回 409。",
+    responses=COMMON_ERROR_RESPONSES,
+)
+def accept_errand(
+    errand_id: Annotated[int, Path(gt=0)],
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return success_response(
+        data=service.accept(db, user, errand_id),
+        message="接单成功",
+    )
+
+
+@router.post(
+    "/{errand_id}/deliver",
+    response_model=ApiResponse[ErrandDetail],
+    summary="确认送达",
+    description="仅接单人可对进行中的任务确认送达，成功后状态变为待确认。",
+    responses=COMMON_ERROR_RESPONSES,
+)
+def deliver_errand(
+    errand_id: Annotated[int, Path(gt=0)],
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return success_response(
+        data=service.deliver(db, user, errand_id),
+        message="已确认送达，等待发布者确认完成",
+    )
+
+
+@router.post(
+    "/{errand_id}/complete",
+    response_model=ApiResponse[ErrandDetail],
+    summary="确认完成",
+    description="仅发布者可对已送达（待确认）的任务确认完成。",
+    responses=COMMON_ERROR_RESPONSES,
+)
+def complete_errand(
+    errand_id: Annotated[int, Path(gt=0)],
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return success_response(
+        data=service.complete(db, user, errand_id),
+        message="任务已完成",
+    )
