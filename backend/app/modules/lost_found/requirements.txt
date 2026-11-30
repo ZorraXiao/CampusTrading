@@ -1,0 +1,4 @@
+# MySQL driver setup belongs to the shared session. Use the same SQLAlchemy as the errand module.
+SQLAlchemy==2.1.9
+python-multipart==0.0.26
+Pillow==12.2.0
