@@ -1,6 +1,6 @@
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
-from .schema import ProductItem, ProductListData, ProductDetailData
+from .schema import ProductItem, ProductListData, ProductDetailData, ProductCreate
 
 #根据docker-compose.yml提取配置
 DATABASE_URL = "mysql+pymysql://campus_app:campus_dev_123456@127.0.0.1:3306/campus_trading_platform"
@@ -83,3 +83,78 @@ def get_product_detail(db, product_id: int):
         status=row["status"],
         images=imgs
     )
+
+def off_shelf_product(db, product_id: int):
+    # 检查商品是否存在且没被删除
+    check_sql = text("SELECT status FROM products WHERE id = :id AND is_deleted = 0")
+    row = db.execute(check_sql, {"id": product_id}).first()
+    if not row:
+        return False, "商品不存在"
+    
+    # 更新状态和下架时间
+    update_sql = text("""
+        UPDATE products 
+        SET status = 'off_shelf', off_shelf_at = NOW()
+        WHERE id = :id
+    """)
+    db.execute(update_sql, {"id": product_id})
+    db.commit()
+    return True, "下架成功"
+
+def update_product(db, product_id: int, data: dict):
+    # 先把前端传的 price(元) 转成 price_cents(分)
+    if "price" in data and data["price"] is not None:
+        data["price_cents"] = int(float(data.pop("price")) * 100)
+    
+    # 动态拼接 SQL (只更新传了值的字段)
+    set_clauses = []
+    params = {"id": product_id}
+    for key, value in data.items():
+        if value is not None:
+            set_clauses.append(f"{key} = :{key}")
+            params[key] = value
+            
+    if not set_clauses:
+        return False, "没有提供要修改的数据"
+        
+    sql = text(f"UPDATE products SET {', '.join(set_clauses)} WHERE id = :id AND is_deleted = 0")
+    result = db.execute(sql, params)
+    db.commit()
+    return True, "修改成功"
+
+def create_product(db, seller_id: int, data: ProductCreate):
+    try:
+        price_cents = int(float(data.price) * 100)
+        
+        #插入商品主表
+        sql = text("""
+            INSERT INTO products (seller_id, category_id, title, price_cents, description, contact_info, status)
+            VALUES (:seller_id, :category_id, :title, :price_cents, :description, :contact_info, 'on_sale')
+        """)
+        result = db.execute(sql, {
+            "seller_id": seller_id,
+            "category_id": data.category_id,
+            "title": data.title,
+            "price_cents": price_cents,
+            "description": data.description,
+            "contact_info": data.contact_info
+        })
+        # 获取刚插入的商品 ID
+        product_id = result.lastrowid
+        
+        #插入图片表,至少一张
+        if data.images:
+            for index, img_url in enumerate(data.images):
+                img_sql = text("""
+                    INSERT INTO product_images (product_id, image_url, file_size_bytes, mime_type, sort_order)
+                    VALUES (:product_id, :image_url, 100000, 'image/jpeg', :sort_order)
+                """)
+                # sort_order 从 1 开始，1 是封面
+                db.execute(img_sql, {"product_id": product_id, "image_url": img_url, "sort_order": index + 1})
+        
+        db.commit() # 一起提交事务
+        return True, product_id
+    except Exception as e:
+        db.rollback() # 只要有一个出错，全部回滚
+        print(f"发布失败: {e}")
+        return False, str(e)
