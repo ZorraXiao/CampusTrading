@@ -16,3 +16,14 @@ class ProductListData(BaseModel):
     page_size: int
     total: int
     items: List[ProductItem]
+
+class ProductDetailData(BaseModel):
+    id: int
+    title: str
+    price: str
+    category_name: str
+    seller_name: str
+    description: str
+    contact_info: str | None = None  # 如果是下架状态，这个字段返回 None
+    status: str
+    images: List[str] = []           # 商品图片的 URL 列表

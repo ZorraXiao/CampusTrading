@@ -1,6 +1,6 @@
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
-from .schema import ProductItem, ProductListData
+from .schema import ProductItem, ProductListData, ProductDetailData
 
 #根据docker-compose.yml提取配置
 DATABASE_URL = "mysql+pymysql://campus_app:campus_dev_123456@127.0.0.1:3306/campus_trading_platform"
@@ -48,3 +48,38 @@ def get_products_from_db(page: int, page_size: int) -> ProductListData:
         return ProductListData(page=page, page_size=page_size, total=total, items=items)
     finally:
         db.close()
+
+def get_product_detail(db, product_id: int):
+    # 查商品基本信息
+    sql = text("""
+        SELECT p.*, u.nickname AS seller_name, c.name AS category_name
+        FROM products p
+        JOIN users u ON p.seller_id = u.id
+        JOIN product_categories c ON p.category_id = c.id
+        WHERE p.id = :id AND p.is_deleted = 0
+    """)
+    row = db.execute(sql, {"id": product_id}).mappings().first()
+    
+    if not row:
+        return None # 商品不存在
+        
+    # 查商品图片（按 sort_order 排序）
+    img_sql = text("SELECT image_url FROM product_images WHERE product_id = :id ORDER BY sort_order ASC")
+    imgs = db.execute(img_sql, {"id": product_id}).scalars().all()
+
+    # 按照需求文档：如果商品已下架或违规，隐藏联系方式
+    contact = row["contact_info"]
+    if row["status"] == 'off_shelf' or row["moderation_status"] == 'taken_down':
+        contact = None
+
+    return ProductDetailData(
+        id=row["id"],
+        title=row["title"],
+        price=f"{row['price_cents'] / 100:.2f}",
+        category_name=row["category_name"],
+        seller_name=row["seller_name"],
+        description=row["description"],
+        contact_info=contact,
+        status=row["status"],
+        images=imgs
+    )
