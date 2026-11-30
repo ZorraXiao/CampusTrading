@@ -27,3 +27,21 @@ class ProductDetailData(BaseModel):
     contact_info: str | None = None  # 如果是下架状态，这个字段返回 None
     status: str
     images: List[str] = []           # 商品图片的 URL 列表
+
+class ProductOffShelfData(BaseModel):
+    id: int
+    status: str
+
+class ProductUpdate(BaseModel):
+    title: str | None = None
+    price: str | None = None
+    description: str | None = None
+    category_id: int | None = None
+
+class ProductCreate(BaseModel):
+    title: str
+    price: str
+    description: str
+    category_id: int
+    contact_info: str
+    images: List[str] = []  # 接收图片 URL 列表
