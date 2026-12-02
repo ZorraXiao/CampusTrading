@@ -1,37 +1,124 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowRight, Plus } from 'lucide-vue-next'
+import { ArrowRight, Plus, RefreshCw } from 'lucide-vue-next'
+import {
+  PRODUCT_CATEGORIES,
+  fetchAllProducts,
+  formatProductPrice,
+} from './productApi'
 import AppPagination from '@/components/AppPagination.vue'
 import EditorialIllustration from '@/components/EditorialIllustration.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import SearchBar from '@/components/SearchBar.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import ProductCover from './ProductCover.vue'
 
 const router = useRouter()
 
 const keyword = ref('')
-const selectedCategory = ref('')
+const selectedCategory = ref(null)
 const page = ref(1)
-const pageSize = ref(20)
-const total = ref(0)
+const pageSize = ref(12)
+const allItems = ref([])
+const loading = ref(true)
+const loadError = ref('')
 
 const quickCategories = [
-  { label: '全部闲置', value: '' },
-  { label: '书籍教材', value: 'books' },
-  { label: '数码电子', value: 'electronics' },
-  { label: '生活用品', value: 'daily' },
+  { label: '全部闲置', value: null },
+  ...PRODUCT_CATEGORIES.map((category) => ({
+    label: category.name,
+    value: category.id,
+  })),
 ]
+
+const selectedCategoryName = computed(
+  () =>
+    PRODUCT_CATEGORIES.find((category) => category.id === selectedCategory.value)?.name ||
+    ''
+)
+
+const filteredItems = computed(() => {
+  const search = keyword.value.trim().toLowerCase()
+  return allItems.value.filter((item) => {
+    const matchCategory =
+      selectedCategory.value == null ||
+      Number(item.category_id) === Number(selectedCategory.value) ||
+      (selectedCategoryName.value && item.category_name === selectedCategoryName.value)
+
+    if (!matchCategory) return false
+    if (!search) return true
+
+    const haystack = [item.title, item.seller_name, item.category_name]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+    return haystack.includes(search)
+  })
+})
+
+const total = computed(() => filteredItems.value.length)
+
+const pagedItems = computed(() => {
+  const start = (page.value - 1) * pageSize.value
+  return filteredItems.value.slice(start, start + pageSize.value)
+})
+
+const hasFilters = computed(
+  () => Boolean(keyword.value.trim()) || selectedCategory.value != null
+)
+
+async function loadProducts() {
+  loading.value = true
+  loadError.value = ''
+
+  try {
+    allItems.value = await fetchAllProducts()
+    // 筛选/分页后当前页可能越界，自动回到第一页
+    if (page.value > 1 && pagedItems.value.length === 0 && total.value > 0) {
+      page.value = 1
+    }
+  } catch (error) {
+    allItems.value = []
+    loadError.value =
+      error?.response?.data?.message ||
+      error?.message ||
+      '商品加载失败，请确认后端与数据库已启动'
+  } finally {
+    loading.value = false
+  }
+}
 
 function handleSearch() {
   page.value = 1
 }
 
+function handleCategoryChange() {
+  // 兼容 Element Plus 清空时可能给出的 '' / undefined
+  if (selectedCategory.value === '' || selectedCategory.value === undefined) {
+    selectedCategory.value = null
+  }
+  page.value = 1
+}
+
 function selectCategory(value) {
   selectedCategory.value = value
-  handleSearch()
+  page.value = 1
 }
+
+function handlePageChange(payload) {
+  page.value = payload.page
+  pageSize.value = payload.pageSize
+}
+
+function clearFilters() {
+  keyword.value = ''
+  selectedCategory.value = null
+  page.value = 1
+}
+
+onMounted(loadProducts)
 </script>
 
 <template>
@@ -39,7 +126,7 @@ function selectCategory(value) {
     <PageHeader
       eyebrow="01 · 二手交易"
       title="商品大厅"
-      description="浏览同校师生发布的闲置物品，按分类与关键词快速筛选。"
+      description="浏览同校师生发布的闲置物品，按分类与关键词快速筛选，线下当面交易。"
     >
       <template #actions>
         <el-button type="primary" round class="hall-btn" @click="router.push('/products/create')">
@@ -66,7 +153,7 @@ function selectCategory(value) {
         <div class="hall-showcase__tabs" role="tablist" aria-label="快捷分类筛选">
           <button
             v-for="item in quickCategories"
-            :key="item.value"
+            :key="String(item.value)"
             type="button"
             :class="['hall-chip', { 'is-active': selectedCategory === item.value }]"
             @click="selectCategory(item.value)"
@@ -81,42 +168,110 @@ function selectCategory(value) {
 
     <SearchBar
       v-model="keyword"
-      placeholder="搜索商品标题或描述（最多 100 字）"
+      placeholder="搜索商品标题或描述，例如「鼠标」「教材」"
+      :maxlength="64"
       @search="handleSearch"
     >
       <template #filters>
-        <el-select v-model="selectedCategory" clearable placeholder="全部分类" style="width: 140px">
-          <el-option label="书籍教材" value="books" />
-          <el-option label="数码电子" value="electronics" />
-          <el-option label="生活用品" value="daily" />
+        <el-select
+          v-model="selectedCategory"
+          clearable
+          placeholder="全部分类"
+          style="width: 140px"
+          :value-on-clear="null"
+          @change="handleCategoryChange"
+        >
+          <el-option
+            v-for="category in PRODUCT_CATEGORIES"
+            :key="category.id"
+            :label="category.name"
+            :value="category.id"
+          />
         </el-select>
       </template>
     </SearchBar>
 
-    <section class="ct-panel">
+    <section class="ct-panel product-panel">
       <div class="ct-panel__header">
-        <span class="ct-panel__title">全部商品</span>
-        <div class="ct-legend">
+        <span class="ct-panel__title">
+          全部商品
+          <span class="product-panel__count ct-num">{{ total }}</span>
+        </span>
+        <div class="ct-panel__aside">
+          <span class="product-panel__hint">仅展示在售商品</span>
           <StatusTag type="product" status="on_sale" size="small" />
-          <StatusTag type="product" status="off_shelf" size="small" />
         </div>
       </div>
 
-      <div class="ct-panel__body">
-        <EmptyState scene="books" description="还没有在售的闲置，成为第一个发布的同学吧">
-          <el-button type="primary" round @click="router.push('/products/create')">发布商品</el-button>
-          <router-link to="/products/101" class="ct-link hall-example-link">
-            <span>查看示例商品详情</span>
-            <ArrowRight :size="14" :stroke-width="1.5" />
+      <div v-loading="loading" class="ct-panel__body product-panel__body">
+        <div v-if="loadError && !loading" class="product-panel__state">
+          <EmptyState scene="archive-empty" :description="loadError">
+            <el-button type="primary" :icon="RefreshCw" @click="loadProducts">
+              重新加载
+            </el-button>
+          </EmptyState>
+        </div>
+
+        <div v-else-if="pagedItems.length" class="product-grid">
+          <router-link
+            v-for="item in pagedItems"
+            :key="item.id"
+            :to="`/products/${item.id}`"
+            class="product-card"
+          >
+            <ProductCover
+              :src="item.cover_image_url"
+              :alt="item.title"
+              :category-name="item.category_name"
+            />
+
+            <div class="product-card__body">
+              <div class="product-card__top">
+                <span class="product-card__category">{{ item.category_name }}</span>
+                <StatusTag type="product" :status="item.status" size="small" />
+              </div>
+
+              <h3 class="product-card__title">{{ item.title }}</h3>
+
+              <p class="product-card__price">
+                <span class="product-card__currency">¥</span>
+                <span>{{ formatProductPrice(item) }}</span>
+              </p>
+
+              <div class="product-card__foot">
+                <span class="product-card__seller">卖家 {{ item.seller_name }}</span>
+                <span class="product-card__more">
+                  查看详情
+                  <ArrowRight :size="13" :stroke-width="1.5" />
+                </span>
+              </div>
+            </div>
           </router-link>
+        </div>
+
+        <EmptyState
+          v-else-if="!loading"
+          scene="books"
+          :description="
+            hasFilters
+              ? '没有找到符合条件的商品，换个关键词或分类试试'
+              : '还没有在售的闲置，成为第一个发布的同学吧'
+          "
+        >
+          <el-button v-if="hasFilters" @click="clearFilters">清除筛选</el-button>
+          <el-button type="primary" round @click="router.push('/products/create')">
+            发布商品
+          </el-button>
         </EmptyState>
       </div>
 
-      <div class="ct-panel__footer">
+      <div v-if="total > 0" class="ct-panel__footer">
         <AppPagination
           v-model:page="page"
           v-model:page-size="pageSize"
           :total="total"
+          :page-sizes="[8, 12, 24, 48]"
+          @change="handlePageChange"
         />
       </div>
     </section>
@@ -128,6 +283,157 @@ function selectCategory(value) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.product-panel__body {
+  min-height: 320px;
+  padding: 18px 20px;
+}
+
+.product-panel__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 20px;
+  margin-left: 6px;
+  padding: 0 7px;
+  border-radius: var(--ct-radius-round);
+  background-color: var(--ct-accent-soft);
+  color: var(--ct-accent);
+  font-family: var(--ct-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: 1px;
+}
+
+.product-panel__state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 260px;
+}
+
+.ct-panel__aside {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.product-panel__hint {
+  color: var(--ct-text-tertiary);
+  font-size: var(--ct-font-size-xs);
+}
+
+.product-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.product-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--ct-border);
+  border-radius: var(--ct-radius-lg);
+  background-color: var(--ct-bg-surface);
+  color: inherit;
+  transition: var(--ct-transition);
+}
+
+.product-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--ct-border-strong);
+  box-shadow: var(--ct-shadow-md);
+}
+
+.product-card__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 14px 14px;
+}
+
+.product-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.product-card__category {
+  overflow: hidden;
+  color: var(--ct-text-tertiary);
+  font-size: var(--ct-font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.product-card__title {
+  display: -webkit-box;
+  overflow: hidden;
+  min-height: 2.9em;
+  color: var(--ct-text-primary);
+  font-size: var(--ct-font-size-md);
+  font-weight: 600;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  transition: var(--ct-transition);
+}
+
+.product-card:hover .product-card__title {
+  color: var(--ct-accent);
+}
+
+.product-card__price {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  color: var(--ct-accent);
+  font-family: var(--ct-font-serif);
+  font-size: var(--ct-font-size-xl);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.product-card__currency {
+  font-family: var(--ct-font-sans);
+  font-size: var(--ct-font-size-sm);
+  font-weight: 500;
+}
+
+.product-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 9px;
+  border-top: 1px dashed var(--ct-border-dashed);
+  color: var(--ct-text-tertiary);
+  font-size: var(--ct-font-size-xs);
+}
+
+.product-card__seller {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.product-card__more {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  color: var(--ct-text-secondary);
+  transition: var(--ct-transition);
+}
+
+.product-card:hover .product-card__more {
+  color: var(--ct-accent);
 }
 
 .hall-showcase {
@@ -221,10 +527,17 @@ function selectCategory(value) {
   pointer-events: none;
 }
 
-.hall-example-link {
-  padding: 0 8px;
-  font-size: var(--ct-font-size-sm);
-  color: var(--ct-text-secondary);
+@media (max-width: 1024px) {
+  .product-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .product-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
 }
 
 @media (max-width: 720px) {
@@ -240,6 +553,12 @@ function selectCategory(value) {
 
   .hall-showcase__stamp {
     display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .product-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

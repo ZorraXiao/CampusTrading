@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import MyProductList from './MyProductList.vue'
 
 const activeTab = ref('products')
 </script>
@@ -18,11 +19,7 @@ const activeTab = ref('products')
       <div class="ct-panel__body">
         <el-tabs v-model="activeTab">
           <el-tab-pane label="我的商品" name="products">
-            <EmptyState description="你还没有发布过闲置商品">
-              <router-link to="/products/create">
-                <el-button type="primary">发布商品</el-button>
-              </router-link>
-            </EmptyState>
+            <MyProductList />
           </el-tab-pane>
 
           <el-tab-pane label="我的失物" name="lost-found">
