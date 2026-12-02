@@ -2,10 +2,10 @@
 
 > - **适用工程**：`CampusTrading-mainV3`
 > - **编写日期**：2026-12-02
-> - **前端范围**：`frontend/src/views/products` 下的商品大厅、商品详情、发布商品；`frontend/src/views/profile` 下的「我的商品」Tab
+> - **前端范围**：`frontend/src/views/products` 下的商品大厅、商品详情、发布商品，以及供个人中心复用的 `MyProductList` 组件
 > - **后端范围**：`backend/app/modules/product` 当前 v0
 > - **数据库范围**：`db/init/01_schema.sql`、`db/init/02_seed.sql`（阶段二设计，未修改）
-> - **状态**：商品三页已接入真实后端；「我的商品」为纯前端本地 Mock；构建通过。未修改后端与数据库；个人中心首页 `ProfileView.vue` 未修改。
+> - **状态**：商品三页已接入真实后端；`MyProductList` 为纯前端本地 Mock 组件，**尚未接入 `MyPostsView`**；`MyPostsView.vue` 已回退 V0。未修改后端与数据库；个人中心首页 `ProfileView.vue` 未修改。
 
 ---
 
@@ -18,7 +18,7 @@
 | `ProductListView.vue` | `CampusTrading-mainV3/frontend/src/views/products/ProductListView.vue` | 从页面骨架改为 V2 商品大厅界面；接入真实后端；本地关键词/分类筛选与分页；商品卡片、空状态、错误重试 |
 | `ProductDetailView.vue` | `CampusTrading-mainV3/frontend/src/views/products/ProductDetailView.vue` | 从骨架改为 V2 详情布局；接入真实详情接口；恢复右上角“刷新”按钮；图集与缩略图；“暂无图片 / 图像加载失败”；联系方式复制；下架隐私提示 |
 | `ProductCreateView.vue` | `CampusTrading-mainV3/frontend/src/views/products/ProductCreateView.vue` | 从“表单结构”骨架改为 V2 发布表单；完成校验、价格分转换、图片 URL 编辑与预览；删除 Mock 提示；提交真实后端并跳转详情 |
-| `MyPostsView.vue` | `CampusTrading-mainV3/frontend/src/views/profile/MyPostsView.vue` | 「我的商品」Tab 由固定空状态改为引入 `MyProductList`；「我的失物」「我的跑腿」保持原样 |
+| `MyPostsView.vue` | `CampusTrading-mainV3/frontend/src/views/profile/MyPostsView.vue` | 已回退到 V0：不引入 `MyProductList`，三个 Tab 恢复原空状态 |
 
 ### 1.2 新增的文件
 
@@ -26,10 +26,10 @@
 | --- | --- | --- |
 | `ProductCover.vue` | `CampusTrading-mainV3/frontend/src/views/products/ProductCover.vue` | 商品封面/缩略图组件；无图显示“暂无图片”，URL 非空但加载失败显示“图像加载失败” |
 | `productApi.js` | `CampusTrading-mainV3/frontend/src/views/products/productApi.js` | 商品真实接口封装；把后端 v0 字段适配为页面使用的 V2/阶段一契约字段；分类常量；价格格式化；全量拉取（V1 联调方式） |
-| `MyProductList.vue` | `CampusTrading-mainV3/frontend/src/views/profile/MyProductList.vue` | 个人中心「我的商品」列表；状态筛选、分页、查看/编辑/下架/重新上架、普通用户/管理员权限门禁 |
-| `myProductsMock.js` | `CampusTrading-mainV3/frontend/src/views/profile/myProductsMock.js` | 「我的商品」本地 Mock 数据；本地编辑、下架、重新上架函数 |
-| 本说明文档 | `CampusTrading-mainV3/docs/二手交易前端接入说明与接口契约.md` | 记录文件、实现过程、效果、后端差异与接口契约 |
-| 我的商品专项说明 | `CampusTrading-mainV3/docs/个人中心我的商品前端实现说明.md` | 记录「我的商品」的文件、实现过程、权限、Mock 与接口建议 |
+| `MyProductList.vue` | `CampusTrading-mainV3/frontend/src/views/products/MyProductList.vue` | 个人中心「我的商品」管理组件；状态筛选、分页、查看/编辑/下架/重新上架、普通用户/管理员权限门禁；当前未被页面引入 |
+| `myProductsMock.js` | `CampusTrading-mainV3/frontend/src/views/products/myProductsMock.js` | 「我的商品」本地 Mock 数据；本地编辑、下架、重新上架函数 |
+| 本说明文档 | `CampusTrading-mainV3/docs/product.md` | 记录文件、实现过程、效果、后端差异与接口契约 |
+| 我的商品组件说明 | `CampusTrading-mainV3/docs/product-center.md` | 记录「我的商品」组件的文件、实现过程、权限、Mock 与接口建议 |
 
 ### 1.3 未修改但相关的文件
 
@@ -43,7 +43,7 @@
 | `backend/app/modules/product/*` | 未修改；前端适配其 v0 返回 |
 | `db/init/*.sql` | 未修改；不新增表、不新增字段、不修改图片约束 |
 
-> 商品三页的源码改动在 `frontend/src/views/products`；「我的商品」的源码改动在 `frontend/src/views/profile`；未修改后端与数据库。
+> 商品三页的源码改动在 `frontend/src/views/products`；`MyProductList` 组件也在该目录，但 `MyPostsView.vue` 已回退 V0，组件当前没有挂载到页面；未修改后端与数据库。
 
 ---
 
@@ -65,7 +65,7 @@
 6. 详情页恢复“刷新”按钮，调用 `fetchProductDetail` 重新请求；图集缩略图也使用 `ProductCover`，不再自动删除失败缩略图，而是显示失败文案。
 7. 发布页删除 Mock 提示，提交时把 `price_cents` 适配为后端 v0 的 `price` 元字符串，图片仍以 URL 数组提交。
 8. 执行 `npm install`、`npm run build`，构建通过。
-9. 新增个人中心「我的商品」本地 Mock 页面：不接现有商品接口，按登录角色限制普通用户/管理员，支持列表、筛选、分页、查看、编辑、下架与重新上架。
+9. 成员 4 提供个人中心「我的商品」本地 Mock 组件（`views/products/MyProductList.vue`）：不接现有商品接口，按登录角色限制普通用户/管理员，支持列表、筛选、分页、查看、编辑、下架与重新上架；`MyPostsView.vue` 已回退 V0，组件暂未接入。
 
 ### 2.2 商品大厅实现效果
 
@@ -152,15 +152,15 @@
 - 未新增表、未新增列、未修改约束；
 - 图片“暂无/加载失败”是前端渲染状态，不需要数据库字段。
 
-### 2.7 个人中心「我的商品」实现效果（纯前端 Mock）
+### 2.7 个人中心「我的商品」组件（纯前端 Mock，尚未接入）
 
 **位置**
 
-- `frontend/src/views/profile/MyPostsView.vue` 的「我的商品」Tab；
-- 列表组件：`frontend/src/views/profile/MyProductList.vue`；
-- Mock 数据：`frontend/src/views/profile/myProductsMock.js`。
+- 组件：`frontend/src/views/products/MyProductList.vue`（成员 4 提供）；
+- Mock 数据：`frontend/src/views/products/myProductsMock.js`；
+- `frontend/src/views/profile/MyPostsView.vue` 已回退 V0，**当前没有引入该组件**，页面仍显示“你还没有发布过闲置商品”。
 
-**权限**
+**权限（接入后生效）**
 
 | 登录状态/角色 | 效果 |
 | --- | --- |
@@ -187,11 +187,24 @@
 - 违规下架：只读，不显示编辑/下架/上架；
 - 所有操作只改内存，刷新后恢复初始 Mock；不发起任何后端请求。
 
+**接入方式（由成员 6 执行）**
+
+```vue
+<!-- frontend/src/views/profile/MyPostsView.vue -->
+<script setup>
+import MyProductList from '@/views/products/MyProductList.vue'
+</script>
+
+<el-tab-pane label="我的商品" name="products">
+  <MyProductList />
+</el-tab-pane>
+```
+
 **与后端的关系**
 
 - `MyProductList.vue` 不导入 `@/utils/request` 或 `productApi.js`；
-- 后端当前没有 `GET /products/mine`，因此本页无法接真实数据；
-- 详细缺口、权限矩阵和建议接口见 [个人中心我的商品前端实现说明](./个人中心我的商品前端实现说明.md)。
+- 后端当前没有 `GET /products/mine`，因此本组件无法接真实数据；
+- 详细缺口、权限矩阵和建议接口见 [个人中心我的商品组件说明](./product-center.md)。
 
 ---
 
@@ -205,7 +218,7 @@
 | 商品详情 | `GET /api/v1/products/{id}` | 已实现 |
 | 发布商品 | `POST /api/v1/products` | 已实现；接收 `price` 元字符串；`seller_id` 写死 2 |
 | 刷新详情 | 再次 `GET /api/v1/products/{id}` | 已实现 |
-| 我的商品 | 本地 Mock，不请求后端 | 后端无 `GET /products/mine`；前端已做本地页面 |
+| 我的商品 | 本地 Mock 组件，未接入页面 | 后端无 `GET /products/mine`；`MyProductList` 已提供但未挂载 |
 | 分类 | 前端静态常量 | 后端未提供分类接口 |
 | 图片上传 | 前端只填 URL | 后端无上传接口 |
 
@@ -213,8 +226,8 @@
 
 | 后端能力 | 接口/位置 | 前端现状 |
 | --- | --- | --- |
-| 编辑商品 | `PUT /api/v1/products/{id}` | 「我的商品」已有本地编辑弹窗，但只改内存，未接该接口 |
-| 下架商品 | `PUT /api/v1/products/{id}/off-shelf` | 「我的商品」已有本地下架/重新上架按钮，但未接该接口 |
+| 编辑商品 | `PUT /api/v1/products/{id}` | `MyProductList` 有本地编辑弹窗，但组件未接入页面，也未接该接口 |
+| 下架商品 | `PUT /api/v1/products/{id}/off-shelf` | `MyProductList` 有本地下架/重新上架按钮，但组件未接入页面，也未接该接口 |
 | 商品详情图片列表 | `ProductDetailData.images` | 已展示 |
 | 商品下架/违规隐藏联系方式 | `service.get_product_detail` | 已按状态展示提示并隐藏 |
 
@@ -231,13 +244,13 @@
 | 服务端关键词/分类筛选 | 当前前端本地筛选 | 后端只支持 `page/page_size` |
 | 分类接口 | 前端静态常量 | 无 `GET /products/categories` |
 | 图片上传 | 仅 URL 输入 | 无 `POST /products/images` |
-| 我的商品 | 已做本地 Mock 页面（普通用户）；管理员引导后台 | 无 `GET /products/mine` |
-| 我的商品编辑/下架/上架 | 本地内存操作 | 无归属校验；无重新上架接口 |
+| 我的商品 | 已提供本地 Mock 组件（普通用户）；管理员引导后台；组件未挂载 | 无 `GET /products/mine` |
+| 我的商品编辑/下架/上架 | 组件内本地内存操作 | 无归属校验；无重新上架接口 |
 | 真实卖家归属 | 未实现 | `seller_id` 写死 2，无鉴权 |
 
 ### 3.4 连接后的实际效果
 
-- 商品大厅/详情/发布确实发起真实网络请求，不再读取 Mock；「我的商品」仍为本地 Mock；
+- 商品大厅/详情/发布确实发起真实网络请求，不再读取 Mock；`MyProductList` 仍为本地 Mock 组件且未挂载；
 - 后端有数据时列表/详情可显示；后端不可用时显示错误状态；
 - 新建商品写入 `products` 与 `product_images`，刷新后仍在；
 - 但受后端 v0 字段限制：
@@ -249,11 +262,12 @@
 
 ### 3.5 我的商品的连接现状
 
-- 「我的商品」当前是**纯前端本地 Mock**，不请求后端；
-- 普通用户可查看/编辑/下架/重新上架自己的 Mock 商品；
-- 管理员不进入个人商品列表，会被引导到 `/admin/products`；
+- `MyProductList.vue` 已提供，位于 `frontend/src/views/products/`，是**纯前端本地 Mock 组件**；
+- 组件内部支持普通用户查看/编辑/下架/重新上架自己的 Mock 商品，管理员引导到 `/admin/products`；
+- `MyPostsView.vue` 已回退 V0，**组件当前没有被任何页面引入**，所以访问 `/profile/posts` 仍看到原空状态；
 - 后端没有 `/products/mine`，也没有重新上架接口，因此不能直接切换到真实数据；
-- 本地操作刷新后恢复初始值，不属于真实持久化。
+- 本地操作刷新后恢复初始值，不属于真实持久化；
+- 是否接入、何时接入由成员 6 决定，接入方式见 2.7。
 
 ---
 
@@ -511,12 +525,13 @@ GET /api/v1/products/categories
 }
 ```
 
-### 4.9 我的商品 `GET /api/v1/products/mine`（前端本地已实现，后端无）
+### 4.9 我的商品 `GET /api/v1/products/mine`（组件已提供，未接入；后端无）
 
 **前端现状**
 
-- `frontend/src/views/profile/MyProductList.vue` 已实现列表、状态筛选、分页、查看、编辑、下架、重新上架；
-- 数据来自 `frontend/src/views/profile/myProductsMock.js`，**不调用后端**；
+- `frontend/src/views/products/MyProductList.vue` 已实现列表、状态筛选、分页、查看、编辑、下架、重新上架；
+- 数据来自 `frontend/src/views/products/myProductsMock.js`，**不调用后端**；
+- 组件当前**没有被 `MyPostsView.vue` 引入**，页面仍为 V0 空状态；
 - 普通用户只看到 `seller_id` 等于当前用户 ID 的 Mock 商品；
 - 管理员不进入个人商品列表，`onMounted` 引导到 `/admin/products`；
 - 编辑/下架/重新上架只改内存，刷新后恢复。
@@ -579,7 +594,7 @@ Authorization: Bearer <token>
 
 **前端切换方式**
 
-后端 `/products/mine` 就绪后，把 `MyProductList.vue` 中的 `listMyProducts / updateMyProduct / offShelfMyProduct / onShelfMyProduct` 替换为真实请求即可，页面结构不需要重写。
+后端 `/products/mine` 就绪、成员 6 将组件接入 `MyPostsView` 后，把 `MyProductList.vue` 中的 `listMyProducts / updateMyProduct / offShelfMyProduct / onShelfMyProduct` 替换为真实请求即可，页面结构不需要重写。
 
 ### 4.10 图片上传 `POST /api/v1/products/images`（前端/后端均无）
 
@@ -632,7 +647,7 @@ Content-Type: multipart/form-data
 | 卖家归属 | 写死 2 | 无 seller_id 可判断 | 后端待改 |
 | 图片上传 | 无 | 仅 URL 输入 | 双方均缺 |
 | 分类接口 | 无 | 静态常量 | 后端待加 |
-| 我的商品 | 无 `GET /products/mine` | 已做本地 Mock 页面；普通用户可用，管理员引导后台 | 前端已实现展示，后端待补 |
+| 我的商品 | 无 `GET /products/mine` | 本地 Mock 组件已提供，未接入页面；普通用户/管理员逻辑在组件内 | 前端组件已有，接入与后端均待补 |
 | 我的商品编辑/下架 | 有接口但无归属校验 | 本地编辑/下架/重新上架已做，未接后端 | 前端界面已有，联调待补 |
 | 重新上架 | 无接口 | 本地可重新上架 | 后端待加 |
 | 编辑/下架（商品详情页） | 有接口 | 详情页无卖家操作按钮 | 前端待补 |
@@ -642,9 +657,10 @@ Content-Type: multipart/form-data
 
 ## 5. 构建与验证
 
-- 已执行 `npm install` 与 `npm run build`，构建通过。
+- 已执行 `npm install` 与 `npm run build`，应用构建通过。
 - 商品大厅/详情/发布已从 Mock 改为真实 `request` 调用。
-- 「我的商品」仍为本地 Mock，不请求后端；已测试 Mock 逻辑：
+- `MyProductList.vue` 当前未被任何页面 import，不会进入应用构建 chunk；已单独用 Vue SFC 编译器检查通过。
+- 组件仍为本地 Mock，不请求后端；已测试 Mock 逻辑：
   - 用户 2 返回 6 条，用户 3 返回 1 条；
   - 状态统计为全部 6、在售 3、已下架 2、违规下架 1；
   - 下架、重新上架、编辑均能在内存中生效。
@@ -654,7 +670,7 @@ Content-Type: multipart/form-data
   3. 登录表单未接通，`requiresAuth` 的发布页与个人中心在当前环境无法正常进入；
   4. 种子商品图片 `/static/uploads/products/...` 没有静态文件服务；
   5. 数据库种子只有 2 条在售商品；
-  6. 「我的商品」没有后端 `/products/mine`，当前只能本地演示。
+  6. `MyPostsView.vue` 已回退 V0，`MyProductList` 未挂载；后端也没有 `/products/mine`，当前无法在页面中查看组件效果。
 
 ---
 
@@ -669,10 +685,10 @@ Content-Type: multipart/form-data
   - [ProductCover.vue](../frontend/src/views/products/ProductCover.vue)
   - [productApi.js](../frontend/src/views/products/productApi.js)
   - [MyPostsView.vue](../frontend/src/views/profile/MyPostsView.vue)
-  - [MyProductList.vue](../frontend/src/views/profile/MyProductList.vue)
-  - [myProductsMock.js](../frontend/src/views/profile/myProductsMock.js)
+  - [MyProductList.vue](../frontend/src/views/products/MyProductList.vue)
+  - [myProductsMock.js](../frontend/src/views/products/myProductsMock.js)
 - 相关文档：
-  - [个人中心我的商品前端实现说明](./个人中心我的商品前端实现说明.md)
+  - [个人中心我的商品组件说明](./product-center.md)
   - [V3 失物招领 & 跑腿接口契约](./api-contract.md)
 - 后端：
   - [product router](../backend/app/modules/product/router.py)

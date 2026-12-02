@@ -6,7 +6,7 @@ import { PenLine, Plus, RefreshCw, RotateCcw } from 'lucide-vue-next'
 import AppPagination from '@/components/AppPagination.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusTag from '@/components/StatusTag.vue'
-import ProductCover from '@/views/products/ProductCover.vue'
+import ProductCover from './ProductCover.vue'
 import { useAuthStore } from '@/stores/auth'
 import { formatCentsToYuan, formatUtcToLocal, yuanToCents } from '@/utils/format'
 import {

@@ -1,39 +1,40 @@
-# 个人中心 ·「我的商品」前端实现说明
+# 个人中心 ·「我的商品」组件实现说明（成员 4 提供，成员 6 接入）
 
 > - **适用工程**：`CampusTrading-mainV3`
-> - **实现范围**：个人中心 →「我的发布」→「我的商品」Tab
+> - **组件位置**：`frontend/src/views/products/MyProductList.vue`
 > - **实现日期**：2026-12-02
 > - **实现方式**：纯前端 + 本地 Mock 数据；不接现有商品接口，不修改后端与数据库
-> - **权限范围**：普通用户进入个人商品管理；管理员引导到后台商品管理
+> - **当前状态**：组件已完成；`MyPostsView.vue` 已回退到 V0，**尚未接入组件**，页面仍显示原空状态
+> - **接入责任**：由成员 6 在个人中心「我的发布」Tab 中引入；成员 4 提供组件与 Mock
 
 ---
 
 ## 1. 修改和新增的文件
 
-### 1.1 修改的文件
+### 1.1 回退/修改的文件
 
-| 文件 | 地址 | 修改内容 |
+| 文件 | 地址 | 说明 |
 | --- | --- | --- |
-| `MyPostsView.vue` | `CampusTrading-mainV3/frontend/src/views/profile/MyPostsView.vue` | 在「我的商品」Tab 中引入 `MyProductList`，替换原来的固定空状态 |
+| `MyPostsView.vue` | `CampusTrading-mainV3/frontend/src/views/profile/MyPostsView.vue` | 已回退到 V0：不引入 `MyProductList`，三个 Tab 仍是原来的空状态 |
 
-### 1.2 新增的文件
+### 1.2 新增的文件（商品模块）
 
 | 文件 | 地址 | 作用 |
 | --- | --- | --- |
-| `MyProductList.vue` | `CampusTrading-mainV3/frontend/src/views/profile/MyProductList.vue` | 「我的商品」列表、状态筛选、分页、查看/编辑/下架/重新上架、权限门禁 |
-| `myProductsMock.js` | `CampusTrading-mainV3/frontend/src/views/profile/myProductsMock.js` | 本地商品假数据；本地编辑、下架、重新上架函数 |
+| `MyProductList.vue` | `CampusTrading-mainV3/frontend/src/views/products/MyProductList.vue` | 商品管理组件：列表、状态筛选、分页、查看/编辑/下架/重新上架、普通用户/管理员权限门禁 |
+| `myProductsMock.js` | `CampusTrading-mainV3/frontend/src/views/products/myProductsMock.js` | 本地商品假数据；本地编辑、下架、重新上架函数 |
 
 ### 1.3 未修改的文件
 
 | 文件 | 原因 |
 | --- | --- |
 | `frontend/src/views/profile/ProfileView.vue` | 按需求不修改个人中心首页 |
-| `frontend/src/views/products/productApi.js` | 不接现有商品接口 |
+| `frontend/src/views/products/productApi.js` | 组件不接现有商品接口 |
 | `backend/**` | 按要求不修改后端 |
 | `db/**` | 按要求不修改数据库 |
-| `docs/二手交易前端接入说明与接口契约.md` | 按要求不修改原契约文档 |
+| `docs/product.md` | 仅做说明性更新，不涉及代码 |
 
-> 本次没有新增路由；«我的商品»仍位于 `/profile/posts` 的「我的商品」Tab。
+> 当前没有新增路由，也没有把组件挂到 `/profile/posts`；是否接入由成员 6 决定。
 
 ---
 
@@ -55,11 +56,11 @@
 - 管理员不会看到个人商品列表，也不会看到普通用户的编辑/下架按钮；
 - 普通用户只能看到 `seller_id` 等于当前登录用户 ID 的 Mock 商品；
 - `/profile/posts` 本身在路由中已是 `requiresAuth: true`，未登录会被路由守卫拦截；
-- 当前登录页尚未接通真实认证，联调演示需要手动写入演示登录态（见第 6 节）。
+- **以上权限效果只在成员 6 把 `MyProductList` 接入 Tab 后才会出现；当前 `MyPostsView.vue` 已回退 V0，页面不会渲染该组件。**
 
 ### 2.2 本地 Mock 数据
 
-`myProductsMock.js` 中预置了 7 条商品：
+`frontend/src/views/products/myProductsMock.js` 中预置了 7 条商品：
 
 - 6 条属于用户 2（林同学）：101、103、105、106、107、108；
 - 1 条属于用户 3（周同学）：102；
@@ -140,20 +141,38 @@
 
 ### 2.5 与现有页面的关系
 
-- 「我的发布」页面仍保留三个 Tab：
-  - 我的商品：本次实现；
-  - 我的失物：保持原空状态；
-  - 我的跑腿：保持原空状态。
-- 个人中心首页 `ProfileView.vue` 未修改，「我的发布」入口仍指向 `/profile/posts`。
-- 没有新增商品详情页；「查看」使用本地弹窗，避免跳到依赖后端的商品详情页。
+- `MyPostsView.vue` 已回退到 V0：
+  - 「我的商品」仍是原来的空状态；
+  - 「我的失物」「我的跑腿」也是原空状态；
+  - 不引入 `MyProductList`。
+- 组件位于商品模块 `frontend/src/views/products/MyProductList.vue`，由成员 4 提供；
+- 个人中心首页 `ProfileView.vue` 未修改，「我的发布」入口仍指向 `/profile/posts`；
+- 没有新增商品详情页；组件内「查看」使用本地弹窗，避免跳到依赖后端的商品详情页。
+
+**成员 6 接入方式（示例，本次未实际接入）**
+
+```vue
+<!-- frontend/src/views/profile/MyPostsView.vue -->
+<script setup>
+import MyProductList from '@/views/products/MyProductList.vue'
+</script>
+
+<el-tab-pane label="我的商品" name="products">
+  <MyProductList />
+</el-tab-pane>
+```
+
+> 是否接入、何时接入、是否需要调整权限提示，由成员 6 确认；成员 4 只提供商品管理组件。
 
 ---
 
 ## 3. 实现效果
 
+> 当前 `MyPostsView.vue` 已回退 V0，没有挂载组件；以下描述的是**成员 6 接入组件后**的效果，当前页面仍是“你还没有发布过闲置商品”的空状态。
+
 ### 3.1 普通用户
 
-登录用户 2（林同学）进入 `/profile/posts` →「我的商品」：
+接入后，登录用户 2（林同学）进入 `/profile/posts` →「我的商品」：
 
 - 看到 6 条自己的商品：101、103、105、106、107、108；
 - 状态统计：
@@ -169,6 +188,7 @@
 
 ### 3.2 管理员
 
+接入后：
 - 进入「我的商品」时显示管理员提示；
 - `onMounted` 会 `router.replace('/admin/products')`，引导到后台商品管理；
 - 不会展示个人商品列表，也不会出现“编辑/下架”按钮；
@@ -176,11 +196,12 @@
 
 ### 3.3 未登录
 
-- 路由守卫会先拦截到 `/login`；
-- 若组件仍被渲染，会显示“请先登录后查看我的商品”。
+- 路由守卫仍会先拦截到 `/login`；
+- 接入后若组件被渲染，会显示“请先登录后查看我的商品”。
 
 ### 3.4 刷新后的效果
 
+接入后：
 - 页面重新加载后，Mock 数据恢复初始值；
 - 本地编辑、下架、重新上架的结果不保留；
 - 这是“暂不接接口”的预期行为，不是数据丢失 bug。
@@ -215,6 +236,7 @@
 | 重新上架 | 本地改状态 | 需新增 `PUT /products/{id}/on-shelf` |
 | 分页/筛选 | 前端 slice | 服务端分页 + `status` 查询参数 |
 | 状态 | `status` 与 `moderation_status` 分离 | 后端返回两个字段 |
+| 页面接入 | 组件已完成，`MyPostsView.vue` 已回退 V0，未挂载 | 成员 6 在其 Tab 中引入组件 |
 | 权限 | 前端根据 `userInfo.role` 判断 | 后端 Token + 角色/归属校验 |
 
 ### 4.3 建议补齐的接口
@@ -322,6 +344,8 @@ GET /api/v1/products/categories
 | 普通用户 | 可进入 | 可进入 | 可进入，仅自己的商品 | 无权限 |
 | 管理员 | 可进入 | 可进入 | 被引导到 `/admin/products` | 可进入 |
 
+> 当前 `MyPostsView.vue` 未挂载组件，所以「我的商品」Tab 实际仍是空状态；表中「我的商品」列描述的是成员 6 接入后的行为。
+
 说明：
 
 - 普通用户不能进入后台商品管理；
@@ -332,10 +356,11 @@ GET /api/v1/products/categories
 
 ## 6. 本地查看方式
 
-当前登录页尚未接通真实认证。若需要在本地查看“我的商品”效果，可手动写入演示登录态：
+当前 `MyPostsView.vue` 已回退 V0，**没有直接入口可以查看 `MyProductList` 组件**。需要成员 6 先按第 2.5 节把组件引入「我的商品」Tab，然后再用演示登录态查看。
+
+接入后，在浏览器控制台写入演示登录态：
 
 ```js
-// 浏览器控制台
 localStorage.setItem('ct_access_token', 'demo-token')
 localStorage.setItem('ct_user_info', JSON.stringify({
   id: '2',
@@ -352,7 +377,7 @@ localStorage.setItem('ct_user_info', JSON.stringify({
 http://localhost:5173/profile/posts
 ```
 
-管理员演示：
+管理员演示（接入后）：
 
 ```js
 localStorage.setItem('ct_user_info', JSON.stringify({
@@ -364,18 +389,24 @@ localStorage.setItem('ct_user_info', JSON.stringify({
 }))
 ```
 
-访问“我的商品”应被引导到 `/admin/products`。
+接入后，管理员进入「我的商品」应被引导到 `/admin/products`。
 
 > 这只是本地演示登录态，不是真实认证；正式环境必须使用成员 7 的登录接口和 Token。
+>
+> 如果尚未接入组件，访问 `/profile/posts` 只会看到 V0 的空状态。
 
 ---
 
 ## 7. 验证
 
-- 已执行 `npm run build`，构建通过。
+- 组件代码已完成，使用 Vue SFC 编译器检查通过（见下方说明）。
+- 组件**当前未被任何页面 import**，因此不会出现在应用构建 chunk 中；`npm run build` 仍可通过，但不能证明组件在页面中已渲染。
 - 未调用任何后端接口；`MyProductList.vue` 未导入 `@/utils/request` 或 `productApi.js`。
-- 未修改 `ProfileView.vue`、后端、数据库、原接口契约文档。
-- 由于登录未接通，未进行真实登录后的端到端验证；本地演示需按第 6 节写入演示登录态。
+- 未修改 `ProfileView.vue`、后端、数据库。
+- `MyPostsView.vue` 已回退 V0；由于登录未接通，未做接入后的端到端验证。
+- 本地查看需成员 6 先接入组件，再按第 6 节写入演示登录态。
+
+> 组件迁移到商品模块后，建议成员 6 接入时再跑一次 `npm run build` 做最终确认。
 
 ---
 
@@ -383,8 +414,10 @@ localStorage.setItem('ct_user_info', JSON.stringify({
 
 ```text
 CampusTrading-mainV3/
-└── frontend/src/views/profile/
-    ├── MyPostsView.vue        # 修改：我的商品 Tab 引入 MyProductList
-    ├── MyProductList.vue      # 新增：我的商品列表与操作
-    └── myProductsMock.js      # 新增：本地 Mock 数据与本地操作
+└── frontend/src/views/
+    ├── profile/
+    │   └── MyPostsView.vue    # 回退 V0：不引入 MyProductList
+    └── products/
+        ├── MyProductList.vue  # 新增：我的商品管理组件（成员 4 提供）
+        └── myProductsMock.js  # 新增：本地 Mock 数据与本地操作
 ```
