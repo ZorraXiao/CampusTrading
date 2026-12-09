@@ -1,19 +1,28 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft } from 'lucide-vue-next'
+import { login, register } from '@/api/auth'
 import EditorialIllustration from '@/components/EditorialIllustration.vue'
+import DemoAccess from '@/features/profile-admin/DemoAccess.vue'
+import { resolveSafeRedirect } from '@/router'
+import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
+const router = useRouter()
+const authStore = useAuthStore()
 
 const mode = ref(route.query.mode === 'register' ? 'register' : 'login')
 const isLogin = computed(() => mode.value === 'login')
+const submitting = ref(false)
+const submitError = ref('')
 
 watch(
   () => route.query.mode,
   (val) => {
     mode.value = val === 'register' ? 'register' : 'login'
+    submitError.value = ''
   }
 )
 
@@ -33,32 +42,73 @@ const registerForm = reactive({
   confirmPassword: '',
 })
 
+function trimmedLengthValidator(min, max, emptyMsg, rangeMsg) {
+  return (_rule, value, callback) => {
+    const trimmed = String(value ?? '').trim()
+    if (!trimmed) {
+      callback(new Error(emptyMsg))
+      return
+    }
+    if (trimmed.length < min || trimmed.length > max) {
+      callback(new Error(rangeMsg))
+      return
+    }
+    callback()
+  }
+}
+
+const usernameRules = [
+  {
+    required: true,
+    validator: trimmedLengthValidator(
+      3,
+      32,
+      '请输入学号或用户名',
+      '长度需在 3 至 32 个字符之间'
+    ),
+    trigger: 'blur',
+  },
+]
+
 const loginRules = {
-  username: [
-    { required: true, message: '请输入学号或用户名', trigger: 'blur' },
-    { min: 3, max: 32, message: '长度需在 3 至 32 个字符之间', trigger: 'blur' },
-  ],
+  username: usernameRules,
   password: [
     { required: true, message: '请输入密码', trigger: 'blur' },
-    { min: 6, max: 64, message: '密码长度需在 6 至 64 个字符之间', trigger: 'blur' },
+    { min: 1, max: 64, message: '密码长度需在 1 至 64 个字符之间', trigger: 'blur' },
   ],
 }
 
 const registerRules = {
-  username: loginRules.username,
+  username: usernameRules,
   nickname: [
-    { required: true, message: '请输入昵称', trigger: 'blur' },
-    { max: 20, message: '昵称不超过 20 个字符', trigger: 'blur' },
-  ],
-  phone: [
-    { required: true, message: '请输入手机号', trigger: 'blur' },
     {
-      pattern: /^1[3-9]\d{9}$/,
-      message: '请输入有效的 11 位手机号',
+      required: true,
+      validator: trimmedLengthValidator(1, 20, '请输入昵称', '昵称需在 1 至 20 个字符之间'),
       trigger: 'blur',
     },
   ],
-  password: loginRules.password,
+  phone: [
+    {
+      required: true,
+      validator: (_rule, value, callback) => {
+        const trimmed = String(value ?? '').trim()
+        if (!trimmed) {
+          callback(new Error('请输入手机号'))
+          return
+        }
+        if (!/^1[3-9]\d{9}$/.test(trimmed)) {
+          callback(new Error('请输入有效的 11 位手机号'))
+          return
+        }
+        callback()
+      },
+      trigger: 'blur',
+    },
+  ],
+  password: [
+    { required: true, message: '请输入密码', trigger: 'blur' },
+    { min: 8, max: 64, message: '密码长度需在 8 至 64 个字符之间', trigger: 'blur' },
+  ],
   confirmPassword: [
     { required: true, message: '请再次输入密码', trigger: 'blur' },
     {
@@ -74,21 +124,77 @@ const registerRules = {
   ],
 }
 
+function extractAuthError(error, isLoginMode) {
+  const response = error?.response
+  if (!response) {
+    return '网络异常，无法连接服务器，请稍后重试'
+  }
+  const { status, data: resBody } = response
+  const code = resBody?.code
+  const message = typeof resBody?.message === 'string' ? resBody.message.trim() : ''
+
+  if (status === 401 || code === 'UNAUTHENTICATED') {
+    return message || '用户名或密码错误'
+  }
+  if (status === 403 || code === 'FORBIDDEN') {
+    return message || '账号已被封禁或无权限登录'
+  }
+  if (status === 409 || code === 'CONFLICT') {
+    return message || '用户名或手机号已被使用'
+  }
+  if (status === 422 || code === 'VALIDATION_ERROR') {
+    return message && message !== 'Request validation failed'
+      ? message
+      : '请检查填写的信息是否符合格式要求'
+  }
+  return message || (isLoginMode ? '登录失败，请稍后重试' : '注册失败，请稍后重试')
+}
+
 function switchMode(nextMode) {
   mode.value = nextMode
+  submitError.value = ''
   loginFormRef.value?.clearValidate()
   registerFormRef.value?.clearValidate()
 }
 
 async function handleSubmit() {
+  if (submitting.value) return
   const formRef = isLogin.value ? loginFormRef.value : registerFormRef.value
   if (!formRef) return
 
+  submitError.value = ''
   const valid = await formRef.validate().catch(() => false)
   if (!valid) return
 
-  // TODO(阶段3)：接入认证接口，成功后调用 authStore.setAuth 并按 route.query.redirect 回跳
-  ElMessage.info('校园账号服务即将开放，请稍后再试')
+  const currentIsLogin = isLogin.value
+  submitting.value = true
+  try {
+    const authData = currentIsLogin
+      ? await login(
+          {
+            username: loginForm.username.trim(),
+            password: loginForm.password,
+          },
+          { skipErrorToast: true }
+        )
+      : await register(
+          {
+            username: registerForm.username.trim(),
+            nickname: registerForm.nickname.trim(),
+            phone: registerForm.phone.trim(),
+            password: registerForm.password,
+          },
+          { skipErrorToast: true }
+        )
+
+    authStore.setAuth(authData)
+    ElMessage.success(currentIsLogin ? '登录成功' : '注册成功')
+    await router.replace(resolveSafeRedirect(route.query.redirect, authStore.isAdmin))
+  } catch (error) {
+    submitError.value = extractAuthError(error, currentIsLogin)
+  } finally {
+    submitting.value = false
+  }
 }
 </script>
 
@@ -149,6 +255,17 @@ async function handleSubmit() {
             登录后将返回你刚才访问的页面
           </p>
 
+          <DemoAccess />
+
+          <el-alert
+            v-if="submitError"
+            :title="submitError"
+            type="error"
+            show-icon
+            :closable="false"
+            class="auth-error"
+          />
+
           <el-form
             v-if="isLogin"
             ref="loginFormRef"
@@ -180,7 +297,14 @@ async function handleSubmit() {
               />
             </el-form-item>
 
-            <el-button type="primary" round native-type="submit" class="auth-submit">
+            <el-button
+              type="primary"
+              round
+              native-type="submit"
+              :loading="submitting"
+              :disabled="submitting"
+              class="auth-submit"
+            >
               登录
             </el-button>
           </el-form>
@@ -218,7 +342,7 @@ async function handleSubmit() {
                 v-model="registerForm.phone"
                 placeholder="用于线下交易或失物核实联系"
                 autocomplete="tel"
-                maxlength="20"
+                maxlength="11"
               />
             </el-form-item>
 
@@ -227,7 +351,7 @@ async function handleSubmit() {
                 v-model="registerForm.password"
                 type="password"
                 show-password
-                placeholder="至少 6 位字符"
+                placeholder="至少 8 位字符"
                 autocomplete="new-password"
                 maxlength="64"
               />
@@ -244,7 +368,14 @@ async function handleSubmit() {
               />
             </el-form-item>
 
-            <el-button type="primary" round native-type="submit" class="auth-submit">
+            <el-button
+              type="primary"
+              round
+              native-type="submit"
+              :loading="submitting"
+              :disabled="submitting"
+              class="auth-submit"
+            >
               注册
             </el-button>
           </el-form>
@@ -476,6 +607,10 @@ async function handleSubmit() {
   background-color: var(--ct-accent-soft);
   font-size: var(--ct-font-size-xs);
   color: var(--ct-accent);
+}
+
+.auth-error {
+  margin-top: 14px;
 }
 
 .auth-form {
