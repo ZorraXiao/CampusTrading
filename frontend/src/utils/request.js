@@ -66,6 +66,9 @@ function formatValidationMessage(resBody) {
       return details.join('；')
     }
   }
+  if (resBody?.message === 'Request validation failed') {
+    return '请求参数校验失败，请检查输入'
+  }
   return pickMessage(resBody, '请求参数不合法')
 }
 
@@ -126,8 +129,16 @@ request.interceptors.response.use(
     }
 
     const { status, data: resBody } = response
+    const skipAuthRedirect = Boolean(error.config?.skipAuthRedirect || error.config?.skipAuth)
 
     if (status === 401) {
+      if (skipAuthRedirect) {
+        if (!skipToast) {
+          ElMessage.error(pickMessage(resBody, '用户名或密码错误'))
+        }
+        return Promise.reject(error)
+      }
+
       clearAuthState()
       if (!isHandling401) {
         isHandling401 = true

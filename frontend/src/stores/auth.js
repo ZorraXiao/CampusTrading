@@ -1,5 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
+import { getProfile } from '@/api/user'
+import { isDemoToken, profileAdminMock } from '@/features/profile-admin/config'
 
 export const ACCESS_TOKEN_KEY = 'ct_access_token'
 export const USER_INFO_KEY = 'ct_user_info'
@@ -86,10 +88,15 @@ function writeUserInfo(user) {
 export const useAuthStore = defineStore('auth', () => {
   const token = ref(readToken())
   const userInfo = ref(readUserInfo())
+  const sessionVerified = ref(!token.value)
+  let hydratePromise = null
 
   const isLoggedIn = computed(() => Boolean(token.value))
   const isAdmin = computed(
-    () => Boolean(token.value) && userInfo.value?.role === 'admin'
+    () =>
+      Boolean(token.value) &&
+      userInfo.value?.role === 'admin' &&
+      userInfo.value?.is_active !== false
   )
 
   /**
@@ -123,6 +130,8 @@ export const useAuthStore = defineStore('auth', () => {
       userInfo.value = normalizedUser
       writeUserInfo(normalizedUser)
     }
+
+    sessionVerified.value = !normalizedToken || hasUser
   }
 
   /**
@@ -144,17 +153,73 @@ export const useAuthStore = defineStore('auth', () => {
   function clearAuth() {
     token.value = ''
     userInfo.value = null
+    sessionVerified.value = true
     writeToken('')
     writeUserInfo(null)
+  }
+
+  /**
+   * 启动或刷新后通过 /users/me 校验已有 token 并同步最新资料与角色。
+   */
+  async function hydrateSession() {
+    if (!token.value) {
+      sessionVerified.value = true
+      return null
+    }
+    if (profileAdminMock && isDemoToken(token.value)) {
+      sessionVerified.value = true
+      return userInfo.value
+    }
+    if (sessionVerified.value) {
+      return userInfo.value
+    }
+    if (hydratePromise) {
+      return hydratePromise
+    }
+
+    const activeToken = token.value
+    hydratePromise = getProfile({
+      skipErrorToast: true,
+      skipAuthRedirect: true,
+      timeout: 5000,
+    })
+      .then((profile) => {
+        if (token.value !== activeToken) return userInfo.value
+        if (!profile || profile.is_active === false) {
+          clearAuth()
+          return null
+        }
+        updateUserInfo(profile)
+        sessionVerified.value = true
+        return userInfo.value
+      })
+      .catch((error) => {
+        if (token.value !== activeToken) return userInfo.value
+        const status = error?.response?.status
+        if (status === 401 || status === 403) {
+          clearAuth()
+          return null
+        }
+        // 网络异常或后端暂不可达时保留本地状态并结束本次校验，避免阻塞页面切换
+        sessionVerified.value = true
+        return userInfo.value
+      })
+      .finally(() => {
+        hydratePromise = null
+      })
+
+    return hydratePromise
   }
 
   return {
     token,
     userInfo,
+    sessionVerified,
     isLoggedIn,
     isAdmin,
     setAuth,
     updateUserInfo,
     clearAuth,
+    hydrateSession,
   }
 })

@@ -1,6 +1,9 @@
 import { createMemoryHistory, createRouter, createWebHistory } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
+import { resolveSafeRedirect } from '@/utils/redirect'
+
+export { resolveSafeRedirect }
 
 export const routes = [
   // 独立认证页（不套外框）
@@ -162,15 +165,19 @@ export const routes = [
 ]
 
 export function installRouterGuards(targetRouter) {
-  targetRouter.beforeEach((to) => {
+  targetRouter.beforeEach(async (to) => {
     const authStore = useAuthStore()
+    if (authStore.isLoggedIn && !authStore.sessionVerified) {
+      await authStore.hydrateSession()
+    }
+
     const guestOnly = to.matched.some((record) => record.meta.guestOnly)
     const requiresAuth = to.matched.some((record) => record.meta.requiresAuth)
     const requiresAdmin = to.matched.some((record) => record.meta.requiresAdmin)
 
-    // 已登录用户访问仅访客页（如 /login）：管理员跳 /admin，普通用户跳 /
+    // 已登录用户访问仅访客页（如 /login）：优先按安全 redirect 跳转，否则管理员跳 /admin、普通用户跳 /
     if (guestOnly && authStore.isLoggedIn) {
-      return authStore.isAdmin ? { path: '/admin' } : { path: '/' }
+      return resolveSafeRedirect(to.query.redirect, authStore.isAdmin)
     }
 
     // 未登录访问需要认证的页面：重定向至登录页并携带 redirect
