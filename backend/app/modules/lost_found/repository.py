@@ -3,10 +3,12 @@ from datetime import datetime
 from sqlalchemy import RowMapping, case, func, insert, or_, select, update
 from sqlalchemy.orm import Session
 
-from app.modules.lost_found.model import lost_found_items, publishers
+from app.modules.auth.model import User
+from app.modules.lost_found.model import lost_found_items
 from app.modules.lost_found.schema import LostFoundFilters
 
 items = lost_found_items.c
+users = User.__table__
 _not_deleted = items.is_deleted.is_(False)
 _normal = items.moderation_status == "normal"
 _contact_when_active = case((_normal & (items.status != "resolved"), items.contact_info)).label(
@@ -16,7 +18,7 @@ _visible_to_owner = (
     select(
         items.id,
         items.publisher_id,
-        publishers.c.nickname.label("publisher_nickname"),
+        users.c.nickname.label("publisher_nickname"),
         items.item_type,
         items.item_name,
         items.location,
@@ -27,7 +29,7 @@ _visible_to_owner = (
         items.created_at,
         items.updated_at,
     )
-    .join(publishers, publishers.c.id == items.publisher_id)
+    .join(users, users.c.id == items.publisher_id)
     .where(_not_deleted)
 )
 _public_items = _visible_to_owner.where(_normal)

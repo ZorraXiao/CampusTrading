@@ -5,17 +5,20 @@ from threading import Barrier
 from typing import Annotated
 
 import pytest
-from fastapi import FastAPI, HTTPException, Security
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
 from PIL import Image
-from sqlalchemy import create_engine
+from sqlalchemy import BigInteger, Column, MetaData, String, Table, create_engine
 from sqlalchemy.orm import Session
 
+from app.core.dependencies import bearer_scheme, get_optional_user
 from app.core.exceptions import register_exception_handlers
+from app.db.session import get_db
+from app.main import app as main_app
+from app.modules.auth.model import User
 from app.modules.lost_found import image_upload, service
-from app.modules.lost_found.dependencies import bearer, get_lost_found_session, get_optional_user_id
-from app.modules.lost_found.model import lost_found_items, metadata, publishers
+from app.modules.lost_found.model import lost_found_items
 from app.modules.lost_found.router import personal_router, router
 
 LIST_PATH = "/api/v1/lost-found"
@@ -45,7 +48,15 @@ def lost_found_client(tmp_path):
     database = tmp_path / "test.sqlite"
     database_url = f"sqlite:///{database.as_posix()}"
     engine = create_engine(database_url)
-    metadata.create_all(engine)
+    lost_found_items.create(engine)
+    # SQLite tests only need the two columns queried by the lost-found module.
+    publishers = Table(
+        "users",
+        MetaData(),
+        Column("id", BigInteger, primary_key=True),
+        Column("nickname", String(32), nullable=False),
+    )
+    publishers.create(engine)
     now = datetime(2026, 11, 21, 11, 0, 0)
     common = {
         "publisher_id": LARGE_ID,
@@ -85,24 +96,24 @@ def lost_found_client(tmp_path):
         with Session(engine) as session:
             yield session
 
-    def get_test_user_id(
-        credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
-    ) -> int | None:
+    def get_test_user(
+        credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+    ) -> User | None:
         if credentials is None:
             return None
         match credentials.credentials:
             case "test-owner":
-                return LARGE_ID
+                return User(id=LARGE_ID)
             case "test-other":
-                return 2
+                return User(id=2)
             case _:
                 raise HTTPException(
                     401, "Invalid test token", headers={"WWW-Authenticate": "Bearer"}
                 )
 
     app = create_test_app()
-    app.dependency_overrides[get_lost_found_session] = get_test_session
-    app.dependency_overrides[get_optional_user_id] = get_test_user_id
+    app.dependency_overrides[get_db] = get_test_session
+    app.dependency_overrides[get_optional_user] = get_test_user
     try:
         with TestClient(app) as client:
             yield client
@@ -110,10 +121,14 @@ def lost_found_client(tmp_path):
         engine.dispose()
 
 
-def test_unwired_session_returns_service_unavailable():
-    with TestClient(create_test_app()) as client:
-        response = client.get(LIST_PATH)
-    assert response.status_code == 503
+def test_main_app_mounts_public_and_personal_lost_found_routers():
+    with TestClient(main_app) as client:
+        paths = client.get("/openapi.json").json()["paths"]
+    assert {"get", "post"} <= paths[LIST_PATH].keys()
+    assert "post" in paths[f"{LIST_PATH}/with-image"]
+    assert "patch" in paths[f"{LIST_PATH}/{{item_id}}/resolve"]
+    assert "get" in paths[PERSONAL_PATH]
+    assert "get" in paths[f"{PERSONAL_PATH}/{{item_id}}"]
 
 
 def test_list_paginates_and_uses_id_to_break_equal_timestamps(lost_found_client):

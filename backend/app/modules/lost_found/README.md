@@ -42,24 +42,17 @@ docker compose exec mysql mysql -u root -p -e "SOURCE /tmp/01_lost_found_images.
 
 ## 主应用接入
 
-成员 7 在现有 `/api/v1` 聚合路由中挂载两个导出的子路由。`/users/me` 如已由统一个人中心路由管理，可在相应位置挂载，确保最终路径与上表一致。
+普通路由和个人路由均由 `app/api/v1/router.py` 挂载。模块使用团队的 `SessionDep`、`CurrentUser` 和 `OptionalUser`，写入由公共事务工作单元提交。发布者 ID 从已认证用户获取，编辑和完结仍须通过本模块的发布者权限与状态检查。
 
-```python
-from app.modules.lost_found.router import personal_router, router
-
-api_router.include_router(router, prefix="/lost-found", tags=["失物招领"])
-api_router.include_router(personal_router, prefix="/users/me/lost-found", tags=["我的失物"])
-```
-
-将 `get_lost_found_session` 绑定到团队的每请求数据库会话，将 `get_optional_user_id` 绑定到公共 Bearer 认证。认证依赖在无凭证时返回 `None`，验证成功且账号有效时返回该用户的整数 ID。独立测试通过依赖覆盖注入临时会话和测试身份。
+按 [后端开发指南](../../../README.md) 配置 `DATABASE_URL` 和 `JWT_SECRET_KEY`，执行图片迁移后启动主应用。通过 [统一认证接口](../../../../docs/auth-api.md) 注册并登录，受保护请求使用登录返回的 Bearer 令牌。
 
 ## 本地测试
 
 以下命令在 `backend/` 目录运行，使用项目的 Python 虚拟环境。
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt -r app/modules/lost_found/requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m pytest -q tests/test_lost_found_api.py
 ```
 
-回归测试使用临时 SQLite，覆盖分页与筛选、本人操作权限、下架与完结后的隐私、有图和无图发布、无效文件、发布失败回滚和同时完结。联调时需先应用上面的 MySQL 迁移，再使用团队会话和认证验证主应用。
+回归测试使用临时 SQLite，覆盖分页与筛选、本人操作权限、下架与完结后的隐私、有图和无图发布、无效文件、发布失败回滚和同时完结。使用完成迁移的本地 MySQL，可设置 `RUN_MYSQL_INTEGRATION=1`，运行 `pytest -q tests/test_lost_found_mysql.py` 验证主应用、真实登录及图片读写。

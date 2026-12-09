@@ -3,9 +3,9 @@ from typing import Annotated
 from fastapi import APIRouter, File, Form, Path, Query, Response, UploadFile
 from pydantic import AfterValidator
 
+from app.core.dependencies import CurrentUser, OptionalUser, SessionDep
 from app.core.response import ApiResponse, success_response
 from app.modules.lost_found import image_upload, service
-from app.modules.lost_found.dependencies import CurrentUserId, OptionalUserId, SessionDep
 from app.modules.lost_found.schema import (
     Contact,
     Description,
@@ -59,10 +59,10 @@ def list_lost_found_items(
 )
 def list_my_lost_found_items(
     filters: Annotated[LostFoundFilters, Query()],
-    user_id: CurrentUserId,
+    user: CurrentUser,
     session: SessionDep,
 ) -> ApiResponse[PersonalLostFoundPage]:
-    return success_response(service.list_personal_items(session, filters, user_id))
+    return success_response(service.list_personal_items(session, filters, user.id))
 
 
 @personal_router.get(
@@ -73,10 +73,10 @@ def list_my_lost_found_items(
 )
 def get_my_lost_found_item(
     item_id: ItemId,
-    user_id: CurrentUserId,
+    user: CurrentUser,
     session: SessionDep,
 ) -> ApiResponse[PersonalLostFoundItem]:
-    return success_response(service.get_personal_item(session, int(item_id), user_id))
+    return success_response(service.get_personal_item(session, int(item_id), user.id))
 
 
 @router.post(
@@ -88,10 +88,10 @@ def get_my_lost_found_item(
 )
 def create_lost_found_item(
     payload: LostFoundCreate,
-    user_id: CurrentUserId,
+    user: CurrentUser,
     session: SessionDep,
 ) -> ApiResponse[LostFoundItem]:
-    return success_response(service.create_item(session, user_id, payload))
+    return success_response(service.create_item(session, user.id, payload))
 
 
 @router.post(
@@ -106,7 +106,7 @@ def create_lost_found_item(
     },
 )
 def create_lost_found_item_with_image(
-    user_id: CurrentUserId,
+    user: CurrentUser,
     session: SessionDep,
     item_type: Annotated[ItemType, Form()],
     item_name: Annotated[ItemName, Form()],
@@ -123,7 +123,7 @@ def create_lost_found_item_with_image(
         description=description,
     )
     return success_response(
-        service.create_item(session, user_id, payload, image=image_upload.validate(image.file))
+        service.create_item(session, user.id, payload, image=image_upload.validate(image.file))
     )
 
 
@@ -154,12 +154,10 @@ def get_lost_found_image(item_id: ItemId, session: SessionDep) -> Response:
 )
 def get_lost_found_item(
     item_id: ItemId,
-    user_id: OptionalUserId,
+    user: OptionalUser,
     session: SessionDep,
 ) -> ApiResponse[LostFoundItem]:
-    return success_response(
-        service.get_item(session, int(item_id), show_contact=user_id is not None)
-    )
+    return success_response(service.get_item(session, int(item_id), show_contact=user is not None))
 
 
 @router.patch(
@@ -174,10 +172,10 @@ def get_lost_found_item(
 def edit_lost_found_item(
     item_id: ItemId,
     payload: LostFoundUpdate,
-    user_id: CurrentUserId,
+    user: CurrentUser,
     session: SessionDep,
 ) -> ApiResponse[LostFoundItem]:
-    return success_response(service.edit_item(session, int(item_id), user_id, payload))
+    return success_response(service.edit_item(session, int(item_id), user.id, payload))
 
 
 @router.patch(
@@ -188,7 +186,7 @@ def edit_lost_found_item(
 )
 def resolve_lost_found_item(
     item_id: ItemId,
-    user_id: CurrentUserId,
+    user: CurrentUser,
     session: SessionDep,
 ) -> ApiResponse[LostFoundItem]:
-    return success_response(service.resolve_item(session, int(item_id), user_id))
+    return success_response(service.resolve_item(session, int(item_id), user.id))

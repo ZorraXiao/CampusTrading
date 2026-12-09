@@ -1,10 +1,9 @@
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
+from app.db.uow import UnitOfWork
 from app.modules.lost_found import repository
 from app.modules.lost_found.schema import (
     LostFoundCreate,
@@ -66,16 +65,6 @@ def _require_editable_item(session: Session, item_id: int, user_id: int) -> None
         raise AppError("INVALID_STATE_TRANSITION", 409, "该信息已完结")
 
 
-@contextmanager
-def _write_transaction(session: Session) -> Iterator[None]:
-    try:
-        yield
-        session.commit()
-    except Exception:
-        session.rollback()
-        raise
-
-
 def _utc_now_for_mysql() -> datetime:
     # MySQL DATETIME(3) stores a timezone-free UTC value with millisecond precision.
     now = datetime.now(UTC)
@@ -111,7 +100,7 @@ def create_item(
     )
     if image is not None:
         values.update(image_data=image[0], image_content_type=image[1])
-    with _write_transaction(session):
+    with UnitOfWork(session):
         item_id = repository.insert_item(session, values)
         return get_item(session, item_id, show_contact=True)
 
@@ -122,14 +111,14 @@ def edit_item(
     if not payload:
         raise AppError("BAD_REQUEST", 400, "请至少提供一个要修改的字段")
 
-    with _write_transaction(session):
+    with UnitOfWork(session):
         _require_editable_item(session, item_id, user_id)
         repository.update_item(session, item_id, {**payload, "updated_at": _utc_now_for_mysql()})
         return get_item(session, item_id, show_contact=True)
 
 
 def resolve_item(session: Session, item_id: int, user_id: int) -> LostFoundItem:
-    with _write_transaction(session):
+    with UnitOfWork(session):
         if not repository.resolve_item_if_open(session, item_id, user_id, _utc_now_for_mysql()):
             _require_editable_item(session, item_id, user_id)
             raise AppError("INVALID_STATE_TRANSITION", 409, "该信息的状态已变化，请刷新后重试")
