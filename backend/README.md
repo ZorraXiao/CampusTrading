@@ -686,3 +686,180 @@ Linux/macOS 对应命令使用 `.venv/bin/python` 替代 `.\\.venv\\Scripts\\pyt
 
 ## 
 
+
+---
+
+## 统一数据库与认证基础设施（阶段三）
+
+本阶段在已有 FastAPI 公共基础设施上接入 MySQL、共享 ORM/Session、UoW、Argon2id、JWT 与个人资料接口。原有业务模块继续保留，统一认证接入按模块逐步完成。接口字段和前端对接示例见 [统一认证接口契约](../docs/auth-api.md)。
+
+### 1. 新增目录与职责
+
+```text
+backend/
+├── app/
+│   ├── core/
+│   │   ├── config.py          # 数据库与 JWT 配置
+│   │   ├── security.py        # Argon2id / JWT 签发及验证
+│   │   └── dependencies.py    # 共享 Session 与身份依赖
+│   ├── db/
+│   │   ├── base.py            # 共享 ORM Base
+│   │   ├── engine.py          # 共享 Engine、连接池、UTC 会话时区
+│   │   ├── session.py         # 请求级 Session
+│   │   └── uow.py             # Service 层事务边界
+│   └── modules/
+│       ├── auth/              # User ORM、注册登录、用户 Repository
+│       └── user/              # 当前用户资料查询及修改
+├── scripts/
+│   └── init_test_passwords.py  # 本地种子账号密码初始化
+└── tests/
+    ├── test_uow.py
+    ├── test_security.py
+    ├── test_jwt.py
+    ├── test_auth_dependencies.py
+    └── test_auth_integration.py
+```
+
+数据库环境、SQL 初始化及迁移脚本由仓库根目录 `db/` 维护；`backend/app/db/` 负责应用数据库访问。当前 ORM 模型映射既有 SQL 表，不使用 `Base.metadata.create_all()` 初始化或变更现有数据库。正式迁移机制仍需与成员 11 协调，不应并行维护两套独立演进的表结构。
+
+### 2. 环境准备
+
+从仓库根目录进入 `backend/`。本项目使用 Python 3.13、FastAPI、同步 SQLAlchemy 与 MySQL 8.0。
+
+Windows PowerShell（已有虚拟环境可跳过创建）：
+
+```powershell
+cd backend
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pip check
+```
+
+仅运行服务可使用 `requirements.txt`；开发、Ruff 和 Pytest 使用 `requirements-dev.txt`。两个公共依赖文件已纳入当前业务模块的运行依赖，不需要再分别安装模块依赖。锁定版本以仓库文件为准；跨平台或全新环境仍需验证安装结果。
+
+### 3. 数据库初始化与连接
+
+按 [数据库环境文档](../db/README.md) 启动 MySQL。可选择根目录 `db/` 的 Docker Compose 或已安装的本机 MySQL 8.0，不需要同时运行两个实例。
+
+Windows 本机 MySQL：通过管理员账号登录，仅对新建的本地开发库执行 `db/init/01_schema.sql` 与 `db/init/02_seed.sql`，例如在 mysql 客户端使用 `source E:/desktop/CampusTrading/db/init/01_schema.sql`（路径按实际位置修改）。已有数据库不得盲目重置或重复导入。其他业务模块需要的 SQL 迁移脚本按 `db/` 文档及成员 11 的迁移说明执行。
+
+后端使用专用低权限账号（如 `campus_app`），授予开发库所需的 SELECT、INSERT、UPDATE、DELETE 权限，不以 root 账号运行。迁移操作使用专门授权的账号。数据库名称为 `campus_trading_platform`，默认端口 3306。现有七张表包括 `users`、`product_categories`、`products`、`product_images`、`lost_found_items`、`errands`、`admin_audit_logs`。
+
+### 4. 环境变量
+
+在 `backend/` 下准备 `.env`（已有配置不覆盖）：
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_hex(32))"
+notepad .env
+```
+
+在文件编辑器中填写实际数据库连接串与随机 JWT 密钥。不要把下列 dotenv 内容当作 PowerShell 命令执行。
+
+```dotenv
+DATABASE_URL=mysql+pymysql://campus_app:YOUR_PASSWORD@127.0.0.1:3306/campus_trading_platform?charset=utf8mb4
+DATABASE_POOL_SIZE=5
+DATABASE_MAX_OVERFLOW=10
+DATABASE_POOL_RECYCLE=1800
+DATABASE_POOL_TIMEOUT=30
+DATABASE_ECHO=false
+JWT_SECRET_KEY=YOUR_GENERATED_RANDOM_SECRET
+JWT_ACCESS_TOKEN_EXPIRE_MINUTES=120
+```
+
+`YOUR_PASSWORD` 与 `YOUR_GENERATED_RANDOM_SECRET` 必须替换为实际值，数据库密码中的 URL 特殊字符需编码；JWT 使用独立随机密钥，至少 32 字节。保留模板中的其他应用配置。`.env` 不得提交；只提交 `.env.example`，不在共享文档记录真实密码、密钥或令牌。生产环境关闭 DEBUG 与 SQL echo，并使用 HTTPS。
+
+验证连接（只读取数据库版本、库名和会话时区）：
+
+```powershell
+.\.venv\Scripts\python.exe -c "from app.db.engine import get_engine; from sqlalchemy import text; c=get_engine().connect(); print(c.execute(text('SELECT VERSION(), DATABASE(), @@session.time_zone')).one()); c.close()"
+```
+
+预期库名 `campus_trading_platform`，时区 `+00:00`。版本号因 MySQL 安装而异。
+
+### 5. 初始化本地测试账号
+
+`db/init/02_seed.sql` 中五个账号最初使用占位哈希，不能直接登录。配置数据库后，在 `backend/` 执行：
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.init_test_passwords
+```
+
+按提示隐藏输入并确认本地测试密码（8–64 字符）。脚本只允许指定本地开发库，只更新与预期 ID/用户名对应且仍为占位哈希的账号，不删除原有记录、不解除封禁，重复执行会跳过非占位密码。当前脚本为了本地联调给五个账号设置同一初始密码，但每个密码哈希使用独立随机盐；此方式不得用于生产环境或公网环境。测试密码应通过适当的团队内部渠道传递。
+
+| ID | 用户名 | 角色/状态 | 用途 |
+| --- | --- | --- | --- |
+| 1 | admin01 | admin / 启用 | 管理权限 |
+| 2 | lin_stu | user / 启用 | 普通用户 A |
+| 3 | zhou_stu | user / 启用 | 普通用户 B、跨用户测试 |
+| 4 | chen_stu | user / 启用 | 多用户业务联调 |
+| 5 | spam_usr | user / 封禁 | 拒绝登录及访问测试 |
+
+### 6. 启动与接口
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+```
+
+本地 Swagger：<http://127.0.0.1:8000/docs>。健康检查：`GET /health`（无 API 前缀，检查应用，不代表数据库连通）。
+
+- `POST /api/v1/auth/register`：注册普通用户，201。
+- `POST /api/v1/auth/login`：登录，200。
+- `GET /api/v1/users/me`：查询当前用户，200。
+- `PATCH /api/v1/users/me`：修改昵称或手机号，200。
+
+登录或注册后，在 Swagger Authorize 中粘贴 `access_token` 本身；通过 Bearer 机制访问个人资料接口。字段及错误约定详见 [auth-api.md](../docs/auth-api.md)。
+
+### 7. 统一数据库访问与事务规范
+
+所有模块应逐步切换到 `app.db.base.Base`、`app.db.engine.get_engine()`、`app.db.session.get_db()`，不另建 Engine 或 Session 工厂，也不重复定义 users ORM。当前共享 User 模型位于 `app.modules.auth.model.User`。
+
+Router 通过依赖注入取得 Session；Service 决定事务边界并使用 `UnitOfWork`；Repository 负责数据库操作，不自行 commit。正常退出 UoW 提交事务，异常自动回滚，Session 生命周期由请求依赖负责。
+
+```python
+from app.db.uow import UnitOfWork
+
+with UnitOfWork(db) as uow:
+    # repository 操作使用同一个 db Session
+    uow.flush()
+    # 必要时 refresh 并构造响应 DTO
+```
+
+上述为使用示例。当前 UoW 不提供嵌套事务语义；同一业务事务只使用一个 UoW。同步数据库调用应优先放在同步路由/服务中，避免阻塞 async 路由事件循环。
+
+### 8. 统一身份与业务权限
+
+从 `app.core.dependencies` 导入 `SessionDep`、`CurrentUser`、`OptionalUser`、`AdminUser`。当前用户 ID 使用 `user.id`，不能从客户端自行传入的身份字段取得；业务还必须校验对象所有权、参与者身份与状态约束。管理员权限以当前数据库角色为准。
+
+- 商品：消除写死卖家 ID、补齐编辑和下架所有权校验、统一连接。
+- 失物招领：接入公共 Session、认证及个人路由，处理现有图片相关迁移。
+- 跑腿：移除临时 `X-User-Id`，复用公共 Base/User、Session 与身份依赖。
+- 前端：复用现有 Axios 和 Pinia，接入四个真实用户接口，逐步替换业务 mock。
+
+上述整合工作尚未完成。当前商品路由仍有旧版身份与连接逻辑，不能作为生产环境运行；不得直接对公网开放。失物招领、跑腿路由应在公共依赖正确接入后注册并测试。管理员业务接口仍待开发。
+
+### 9. 测试与验收
+
+普通测试（无需启用真实 MySQL 集成测试）：
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+真实 MySQL 测试（仅在本地开发数据库运行）：
+
+```powershell
+$env:RUN_MYSQL_INTEGRATION = "1"
+.\.venv\Scripts\python.exe -m pytest tests\test_auth_integration.py -v
+Remove-Item Env:RUN_MYSQL_INTEGRATION
+```
+
+集成测试使用外层事务与 Savepoint 回滚测试用户及修改记录，不要求启动 Uvicorn。MySQL 自增 ID 可能仍产生间隔。未设置开关时 13 项集成测试会跳过。不得在生产或共享正式数据库上运行。
+
+当前已确认：注册、登录、个人资料查询及修改的手动测试通过；默认全量回归 `99 passed, 13 skipped`；依赖检查 `No broken requirements found`。13 项真实 MySQL 集成测试的独立结果尚未确认；不得将 skipped 计为 passed。全新虚拟环境安装验证和其他业务模块的端到端整合仍待完成。
+
+### 10. 后续协作与限制
+
+本阶段优先交付共享基础设施及四个认证/个人资料接口。后续补齐管理员业务、各模块权限及真实接口联调，再进行项目整体部署验收。当前没有刷新令牌、服务端 JWT 撤销、短信验证、密码修改、头像上传等能力；正式部署前应考虑登录限流、密钥管理、HTTPS 及审计日志。文档中接入示例不表示相关业务代码已经修改或通过测试。
+

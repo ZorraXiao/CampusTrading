@@ -2,6 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -36,6 +37,18 @@ class Settings(BaseSettings):
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]
+
+    # 数据库配置
+    database_url: SecretStr | None = None
+    database_pool_size: int = 5
+    database_max_overflow: int = 10
+    database_pool_recycle: int = 1800
+    database_pool_timeout: int = 30
+    database_echo: bool = False
+
+    # JWT 认证配置
+    jwt_secret_key: SecretStr | None = None
+    jwt_access_token_expire_minutes: int = 120
 
 
 @lru_cache
