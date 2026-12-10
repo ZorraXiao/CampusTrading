@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CheckCircle2 } from 'lucide-vue-next'
@@ -7,12 +7,14 @@ import { fetchLostFoundDetail, resolveLostFoundItem, ITEM_TYPE_LABEL } from '@/a
 import EmptyState from '@/components/EmptyState.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import { useAuthStore } from '@/stores/auth'
 import { formatUtcToLocal } from '@/utils/format'
 
 const route = useRoute()
+const auth = useAuthStore()
 
 const loading = ref(true)
-const notFound = ref(false)
+const loadError = ref('')
 const resolving = ref(false)
 const item = ref(null)
 
@@ -22,35 +24,44 @@ const itemTypeLabel = computed(() =>
 
 const isFound = computed(() => item.value?.item_type === 'found')
 
-const canResolve = computed(() => Boolean(item.value) && item.value.status !== 'resolved')
+const canManage = computed(() =>
+  auth.isLoggedIn &&
+  item.value?.publisher_id === auth.userInfo?.id &&
+  ['searching', 'unclaimed'].includes(item.value?.status)
+)
 
-const actionLabel = computed(() => {
-  if (!item.value) return ''
-  return isFound.value ? '认领该物品' : '标记已找回'
-})
+const actionLabel = computed(() => isFound.value ? '确认已归还' : '标记已找回')
 
 const actionHint = computed(() => {
   if (!item.value) return ''
   return isFound.value
-    ? '确认你是该物品的失主，核对信息无误后即可完成认领。'
+    ? '请确认物品已归还。完结后会隐藏联系方式。'
     : '物品已找回后，可将该信息标记为已完结。'
 })
 
-async function load() {
+watch(() => [route.params.id, auth.isLoggedIn], async ([id], _previous, onCleanup) => {
+  let cancelled = false
+  onCleanup(() => { cancelled = true })
   loading.value = true
-  notFound.value = false
+  loadError.value = ''
+  item.value = null
   try {
-    item.value = await fetchLostFoundDetail(route.params.id)
-  } catch {
-    notFound.value = true
-    item.value = null
+    const detail = await fetchLostFoundDetail(id)
+    if (!cancelled) item.value = detail
+  } catch (err) {
+    if (!cancelled) {
+      loadError.value = err.response?.status === 404
+        ? '该信息不存在或已被删除'
+        : '无法加载详情，请刷新后重试'
+    }
   } finally {
-    loading.value = false
+    if (!cancelled) loading.value = false
   }
-}
+}, { immediate: true })
 
 async function handleResolve() {
-  if (!item.value) return
+  if (!canManage.value || resolving.value) return
+  const itemId = item.value.id
 
   try {
     await ElMessageBox.confirm(actionHint.value, actionLabel.value, {
@@ -64,18 +75,16 @@ async function handleResolve() {
 
   resolving.value = true
   try {
-    item.value = await resolveLostFoundItem(item.value.id)
-    ElMessage.success(
-      isFound.value ? '认领成功，该信息已完结' : '已标记找回，该信息已完结'
-    )
-  } catch (err) {
-    ElMessage.error(err?.message || '操作失败，请稍后再试')
+    const resolved = await resolveLostFoundItem(itemId)
+    if (item.value?.id === itemId) item.value = resolved
+    ElMessage.success('该信息已完结')
+  } catch {
+    // 请求封装已显示后端返回的错误。
   } finally {
     resolving.value = false
   }
 }
 
-onMounted(load)
 </script>
 
 <template>
@@ -124,7 +133,7 @@ onMounted(load)
             <div class="ct-kv__row">
               <span class="ct-kv__label">联系方式</span>
               <span class="ct-kv__value ct-num">
-                {{ item.status === 'resolved' ? '信息已隐藏' : item.contact_info }}
+                {{ item.status === 'resolved' ? '信息已隐藏' : item.contact_info || '登录后可查看' }}
               </span>
             </div>
             <div class="ct-kv__row">
@@ -146,8 +155,14 @@ onMounted(load)
           <router-link to="/lost-found">
             <el-button>返回信息大厅</el-button>
           </router-link>
+          <router-link
+            v-if="canManage"
+            :to="{ name: 'LostFoundEdit', params: { id: item.id } }"
+          >
+            <el-button>编辑信息</el-button>
+          </router-link>
           <el-button
-            v-if="canResolve"
+            v-if="canManage"
             type="primary"
             :loading="resolving"
             @click="handleResolve"
@@ -158,8 +173,8 @@ onMounted(load)
         </div>
       </template>
 
-      <div v-else-if="notFound" class="ct-panel__body">
-        <EmptyState description="该信息不存在或已被删除">
+      <div v-else-if="loadError" class="ct-panel__body">
+        <EmptyState :description="loadError">
           <router-link to="/lost-found">
             <el-button type="primary">返回信息大厅</el-button>
           </router-link>

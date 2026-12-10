@@ -1,24 +1,32 @@
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { createLostFoundItem } from '@/api/lostFound'
+import { createLostFoundItem, fetchMyLostFoundDetail, updateLostFoundItem } from '@/api/lostFound'
 import ImageUploadField from '@/components/ImageUploadField.vue'
 import PageHeader from '@/components/PageHeader.vue'
 
 const router = useRouter()
+const props = defineProps({ id: { type: String, default: '' } })
 
 const formRef = ref(null)
 const submitting = ref(false)
+const loading = ref(false)
+const editing = computed(() => Boolean(props.id))
+const backPath = computed(() => editing.value ? `/lost-found/${props.id}` : '/lost-found')
 
-const form = reactive({
-  item_type: 'lost',
-  item_name: '',
-  location: '',
-  contact_info: '',
-  description: '',
-  image_url: '',
-})
+function emptyForm() {
+  return {
+    item_type: 'lost',
+    item_name: '',
+    location: '',
+    contact_info: '',
+    description: '',
+    image_url: '',
+  }
+}
+
+const form = reactive(emptyForm())
 
 const isLost = computed(() => form.item_type === 'lost')
 const locationLabel = computed(() => (isLost.value ? '丢失地点' : '拾取地点'))
@@ -47,25 +55,55 @@ const rules = {
   ],
 }
 
+watch(() => props.id, async (id, _previous, onCleanup) => {
+  let cancelled = false
+  onCleanup(() => { cancelled = true })
+  Object.assign(form, emptyForm())
+  loading.value = Boolean(id)
+  if (!id) return
+
+  try {
+    const item = await fetchMyLostFoundDetail(id)
+    if (cancelled) return
+    if (item.status === 'resolved' || item.moderation_status === 'taken_down') {
+      ElMessage.warning('这条信息已完结或下架，无法修改')
+      router.replace(backPath.value)
+      return
+    }
+    Object.assign(form, {
+      item_type: item.item_type,
+      item_name: item.item_name,
+      location: item.location,
+      description: item.description,
+      contact_info: item.contact_info,
+    })
+  } catch (err) {
+    if (!cancelled && err.response?.status !== 401) router.replace(backPath.value)
+  } finally {
+    if (!cancelled) loading.value = false
+  }
+}, { immediate: true })
+
 async function handleSubmit() {
-  if (!formRef.value) return
+  if (!formRef.value || loading.value || submitting.value) return
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
 
   submitting.value = true
   try {
-    const created = await createLostFoundItem({
-      item_type: form.item_type,
+    const fields = {
       item_name: form.item_name.trim(),
       location: form.location.trim(),
       contact_info: form.contact_info.trim(),
       description: form.description.trim(),
-      image_url: form.image_url || null,
-    })
-    ElMessage.success('发布成功')
-    router.replace(`/lost-found/${created.id}`)
+    }
+    const saved = editing.value
+      ? await updateLostFoundItem(props.id, fields)
+      : await createLostFoundItem({ item_type: form.item_type, ...fields }, form.image_url)
+    ElMessage.success(editing.value ? '修改成功' : '发布成功')
+    router.replace(`/lost-found/${saved.id}`)
   } catch (err) {
-    ElMessage.error(err?.message || '发布失败，请稍后再试')
+    if (!err.isAxiosError) ElMessage.error('保存失败，请稍后再试')
   } finally {
     submitting.value = false
   }
@@ -75,12 +113,12 @@ async function handleSubmit() {
 <template>
   <div class="ct-page create-page">
     <PageHeader
-      :back="{ to: '/lost-found', label: '信息大厅' }"
-      title="发布失物 / 寻物"
-      description="登记丢失或拾到的物品，写清时间与地点，提高找回效率。"
+      :back="{ to: backPath, label: editing ? '返回详情' : '信息大厅' }"
+      :title="editing ? '编辑失物信息' : '发布失物 / 寻物'"
+      :description="editing ? '修改物品名称、地点、联系方式或描述。' : '登记丢失或拾到的物品，写清时间与地点，提高找回效率。'"
     />
 
-    <section class="ct-panel">
+    <section v-loading="loading" class="ct-panel">
       <div class="ct-panel__body">
         <el-form
           ref="formRef"
@@ -89,10 +127,11 @@ async function handleSubmit() {
           label-position="top"
           require-asterisk-position="right"
           class="create-form"
+          :disabled="loading"
           @submit.prevent="handleSubmit"
         >
           <el-form-item label="信息类型" prop="item_type">
-            <el-radio-group v-model="form.item_type">
+            <el-radio-group v-model="form.item_type" :disabled="editing">
               <el-radio-button value="lost">寻物启事</el-radio-button>
               <el-radio-button value="found">拾物招领</el-radio-button>
             </el-radio-group>
@@ -139,16 +178,16 @@ async function handleSubmit() {
             />
           </el-form-item>
 
-          <el-form-item label="物品图片" prop="image_url">
+          <el-form-item v-if="!editing" label="物品图片" prop="image_url">
             <ImageUploadField v-model="form.image_url" />
           </el-form-item>
 
           <div class="create-form__actions">
-            <router-link to="/lost-found">
+            <router-link :to="backPath">
               <el-button>取消</el-button>
             </router-link>
             <el-button type="primary" native-type="submit" :loading="submitting">
-              发布信息
+              {{ editing ? '保存修改' : '发布信息' }}
             </el-button>
           </div>
         </el-form>
