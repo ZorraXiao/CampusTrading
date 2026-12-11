@@ -6,6 +6,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import AppPagination from '@/components/AppPagination.vue'
 import DemoNotice from './DemoNotice.vue'
 import { profileAdminApi } from './api'
+import { profileAdminMock } from './config'
 import { CONTENT, detailPath, titleOf } from './model'
 import { useProfileAdminList, useProfileAdminAction } from './useProfileAdmin'
 import { formatCentsToYuan, formatUtcToLocal } from '@/utils/format'
@@ -18,9 +19,9 @@ const { pending, perform } = useProfileAdminAction()
 function moderate(row, action) {
   const labels = { 'take-down': '违规下架', restore: '恢复下架内容', delete: '删除' }
   const descriptions = { 'take-down': '此内容将停止公开展示。请填写违规原因。',
-    restore: '恢复此内容的正常展示资格。原有业务状态保持不变，卖家自行下架的商品仍为已下架。',
+    restore: '恢复此内容的正常展示资格。原有业务状态保持不变，卖家自行下架的商品仍为已下架。请填写恢复原因。',
     delete: '删除后，这条内容将从相关列表移除，无法在界面恢复。请填写删除原因。' }
-  perform({ id: row.id, label: labels[action], description: descriptions[action], reason: action !== 'restore',
+  perform({ id: row.id, label: labels[action], description: descriptions[action], reason: true,
     execute: payload => profileAdminApi.moderate(props.kind, row.id, action, payload), refresh })
 }
 </script>
@@ -31,7 +32,7 @@ function moderate(row, action) {
     <section class="ct-panel">
       <div class="ct-panel__header pa-filter">
         <el-input v-model="keyword" clearable maxlength="100" aria-label="搜索内容" placeholder="搜索内容或发布者" class="pa-search" />
-        <el-select v-model="status" clearable placeholder="业务状态" aria-label="筛选业务状态" class="pa-select"><el-option v-for="(label, key) in meta.statuses" :key="key" :value="key" :label="label" /></el-select>
+        <el-select v-if="profileAdminMock" v-model="status" clearable placeholder="业务状态" aria-label="筛选业务状态" class="pa-select"><el-option v-for="(label, key) in meta.statuses" :key="key" :value="key" :label="label" /></el-select>
         <el-select v-model="moderation" clearable placeholder="治理状态" aria-label="筛选治理状态" class="pa-select"><el-option value="normal" label="正常" /><el-option value="taken_down" label="违规下架" /></el-select>
         <el-button :disabled="loading" @click="refresh">刷新</el-button><span class="pa-count">共 {{ total }} 条</span>
       </div>

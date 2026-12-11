@@ -10,8 +10,8 @@ const { items, total, page, pageSize, keyword, active, loading, error, refresh }
 const { pending, perform } = useProfileAdminAction()
 function toggle(row) {
   const banned = row.is_active
-  perform({ id: row.id, label: banned ? '封禁' : '解封', reason: banned,
-    description: banned ? `封禁后，${row.nickname}将无法执行登录及业务操作。请填写原因。` : `确认解除${row.nickname}的账号封禁？`,
+  perform({ id: row.id, label: banned ? '封禁' : '解封', reason: true,
+    description: banned ? `封禁后，${row.nickname}将无法执行登录及业务操作。请填写原因。` : `确认解除${row.nickname}的账号封禁？请填写解封原因。`,
     execute: payload => profileAdminApi.setBan(row.id, banned, payload), refresh })
 }
 </script>

@@ -1,19 +1,22 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Copy, RefreshCw } from 'lucide-vue-next'
-import { fetchProductDetail, formatProductPrice } from './productApi'
+import { fetchProductDetail, formatProductPrice, offShelfProduct } from './productApi'
 import EmptyState from '@/components/EmptyState.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import { useAuthStore } from '@/stores/auth'
 import { formatUtcToLocal } from '@/utils/format'
 import ProductCover from './ProductCover.vue'
 
 const route = useRoute()
 const router = useRouter()
+const authStore = useAuthStore()
 
 const loading = ref(true)
+const offShelving = ref(false)
 const notFound = ref(false)
 const errorMessage = ref('')
 const product = ref(null)
@@ -24,6 +27,13 @@ const price = computed(() => formatProductPrice(product.value))
 const activeImage = computed(() => gallery.value[activeIndex.value] || '')
 const isOnSale = computed(() => product.value?.status === 'on_sale')
 const isTakenDown = computed(() => product.value?.moderation_status === 'taken_down')
+const isSeller = computed(
+  () =>
+    authStore.isLoggedIn &&
+    Boolean(product.value?.seller_id) &&
+    String(product.value.seller_id) === String(authStore.userInfo?.id || '')
+)
+const canOffShelf = computed(() => isSeller.value && isOnSale.value && !isTakenDown.value)
 const canContact = computed(() => isOnSale.value && Boolean(product.value?.contact_info))
 const publishedAt = computed(() =>
   formatUtcToLocal(product.value?.created_at, { fallback: '--' })
@@ -73,6 +83,30 @@ async function copyContact() {
     throw new Error('clipboard unavailable')
   } catch {
     ElMessage.info(`卖家联系方式：${contact}`)
+  }
+}
+
+async function handleOffShelf() {
+  if (!product.value || offShelving.value) return
+  try {
+    await ElMessageBox.confirm('下架后将隐藏联系方式，并从商品大厅移除。确认下架？', '下架商品', {
+      confirmButtonText: '确认下架',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+
+  offShelving.value = true
+  try {
+    await offShelfProduct(product.value.id)
+    ElMessage.success('商品已下架')
+    await load()
+  } catch {
+    // request.js 已统一弹出错误提示
+  } finally {
+    offShelving.value = false
   }
 }
 
@@ -203,6 +237,15 @@ onMounted(load)
               </p>
 
               <div class="product-detail__actions">
+                <el-button
+                  v-if="canOffShelf"
+                  type="danger"
+                  plain
+                  :loading="offShelving"
+                  @click="handleOffShelf"
+                >
+                  下架商品
+                </el-button>
                 <el-button
                   type="primary"
                   :disabled="!canContact"

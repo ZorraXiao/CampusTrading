@@ -159,6 +159,12 @@ export async function fetchProductDetail(id) {
   return normalizeProduct(response?.data)
 }
 
+/** 卖家下架本人商品。 */
+export async function offShelfProduct(id) {
+  const response = await request.put(`/products/${encodeURIComponent(id)}/off-shelf`)
+  return response?.data
+}
+
 /**
  * 发布商品。
  * 页面传 V2 契约的 price_cents；后端 v0 仍接收 price 元字符串，这里做最后适配。
