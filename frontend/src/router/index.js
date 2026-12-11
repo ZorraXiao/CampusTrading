@@ -60,6 +60,13 @@ export const routes = [
         meta: { title: '发布失物 / 寻物', requiresAuth: true },
       },
       {
+        path: 'lost-found/:id/edit',
+        name: 'LostFoundEdit',
+        component: () => import('@/views/lost-found/LostFoundCreateView.vue'),
+        props: true,
+        meta: { title: '编辑失物信息', requiresAuth: true },
+      },
+      {
         path: 'lost-found/:id',
         name: 'LostFoundDetail',
         component: () => import('@/views/lost-found/LostFoundDetailView.vue'),

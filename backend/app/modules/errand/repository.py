@@ -21,6 +21,11 @@ def get_by_id(db: Session, errand_id: int) -> Errand | None:
     return db.scalars(stmt).first()
 
 
+def get_by_id_not_deleted(db: Session, errand_id: int) -> Errand | None:
+    stmt = select(Errand).where(Errand.id == errand_id, Errand.is_deleted.is_(False))
+    return db.scalars(stmt).first()
+
+
 def paginate(
     db: Session,
     *,
@@ -30,13 +35,15 @@ def paginate(
     keyword: str | None = None,
     publisher_id: int | None = None,
     accepter_id: int | None = None,
+    include_taken_down: bool = False,
     order_by: Sequence,
 ) -> tuple[list[Errand], int]:
     conditions = [
         Errand.is_deleted.is_(False),
-        Errand.moderation_status == "normal",
         Errand.status.in_(statuses),
     ]
+    if not include_taken_down:
+        conditions.append(Errand.moderation_status == "normal")
     if publisher_id is not None:
         conditions.append(Errand.publisher_id == publisher_id)
     if accepter_id is not None:
