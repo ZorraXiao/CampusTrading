@@ -13,6 +13,9 @@ from app.modules.errand.schemas import (
     ErrandListItem,
     ErrandPage,
     ErrandStatus,
+    Participation,
+    PersonalErrandItem,
+    PersonalErrandPage,
     SortField,
     SortOrder,
     UserBrief,
@@ -27,8 +30,8 @@ def _brief(user: User) -> UserBrief:
 
 
 def _contact_for(errand: Errand, viewer_id: int | None) -> str | None:
-    """已完成任务对所有角色隐藏联系方式；其余状态仅发布者与接单人可见。"""
-    if errand.status == "completed" or viewer_id is None:
+    """已完成或违规下架任务对所有角色隐藏联系方式；其余状态仅发布者与接单人可见。"""
+    if errand.status == "completed" or errand.moderation_status != "normal" or viewer_id is None:
         return None
     if viewer_id in (errand.publisher_id, errand.accepter_id):
         return errand.contact_info
@@ -179,6 +182,74 @@ def list_accepted(
         order_by=(Errand.accepted_at.desc(), Errand.id.desc()),
     )
     return _page(items, total, page, page_size)
+
+
+def _to_personal_item(errand: Errand, viewer_id: int) -> PersonalErrandItem:
+    return PersonalErrandItem(
+        id=str(errand.id),
+        publisher_id=str(errand.publisher_id),
+        publisher_nickname=errand.publisher.nickname,
+        accepter_id=str(errand.accepter_id) if errand.accepter_id is not None else None,
+        accepter_nickname=errand.accepter.nickname if errand.accepter else None,
+        publisher=_brief(errand.publisher),
+        accepter=_brief(errand.accepter) if errand.accepter else None,
+        start_location=errand.start_location,
+        end_location=errand.end_location,
+        fee_cents=errand.fee_cents,
+        item_desc=errand.item_desc,
+        contact_info=_contact_for(errand, viewer_id),
+        status=errand.status,
+        moderation_status=errand.moderation_status,
+        taken_down_reason=errand.taken_down_reason,
+        accepted_at=errand.accepted_at,
+        delivered_at=errand.delivered_at,
+        completed_at=errand.completed_at,
+        created_at=errand.created_at,
+        updated_at=errand.updated_at,
+    )
+
+
+def list_personal(
+    db: Session,
+    *,
+    user: User,
+    page: int,
+    page_size: int,
+    participation: Participation,
+    status: ErrandStatus | None,
+    keyword: str | None,
+) -> PersonalErrandPage:
+    is_accepted = participation == "accepted"
+    items, total = repository.paginate(
+        db,
+        page=page,
+        page_size=page_size,
+        statuses=(status,) if status else ALL_STATUSES,
+        keyword=keyword,
+        publisher_id=None if is_accepted else user.id,
+        accepter_id=user.id if is_accepted else None,
+        include_taken_down=True,
+        order_by=(
+            (Errand.accepted_at.desc(), Errand.id.desc())
+            if is_accepted
+            else _orders("created_at", "desc")
+        ),
+    )
+    return PersonalErrandPage(
+        page=page,
+        page_size=page_size,
+        total=total,
+        items=[_to_personal_item(item, user.id) for item in items],
+    )
+
+
+def get_personal_detail(db: Session, errand_id: int, user: User) -> PersonalErrandItem:
+    errand = repository.get_by_id_not_deleted(db, errand_id)
+    if errand is None:
+        raise _not_found()
+    if user.id not in (errand.publisher_id, errand.accepter_id):
+        raise _forbidden("仅发布者或接单人可查看该跑腿任务详情")
+    return _to_personal_item(errand, user.id)
 
 
 def get_detail(db: Session, errand_id: int, viewer_id: int | None) -> ErrandDetail:

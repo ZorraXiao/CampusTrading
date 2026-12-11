@@ -81,3 +81,36 @@ class ErrandPage(BaseModel):
     page_size: int
     total: int
     items: list[ErrandListItem]
+
+
+Participation = Literal["published", "accepted"]
+
+
+class PersonalErrandItem(BaseModel):
+    id: str
+    publisher_id: str
+    publisher_nickname: str
+    accepter_id: str | None = None
+    accepter_nickname: str | None = None
+    publisher: UserBrief
+    accepter: UserBrief | None = None
+    start_location: str
+    end_location: str
+    fee_cents: int
+    item_desc: str
+    contact_info: str | None = None
+    status: ErrandStatus
+    moderation_status: str
+    taken_down_reason: str | None = None
+    accepted_at: UtcDatetime | None = None
+    delivered_at: UtcDatetime | None = None
+    completed_at: UtcDatetime | None = None
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+
+
+class PersonalErrandPage(BaseModel):
+    page: int
+    page_size: int
+    total: int
+    items: list[PersonalErrandItem]

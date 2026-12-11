@@ -1,49 +1,69 @@
 from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.core import security
 from app.core.exceptions import register_exception_handlers
-from app.modules.errand.database import get_db
-from app.modules.errand.models import Base, Errand, User
+from app.core.security import create_access_token
+from app.db.session import get_db
+from app.main import app as main_app
+from app.modules.errand.models import Errand
+from app.modules.errand.router import personal_router
 from app.modules.errand.router import router as errand_router
 
 API = "/api/v1/errands"
+PERSONAL_API = "/api/v1/users/me/errands"
 
 
 def _headers(user_id: int) -> dict[str, str]:
-    return {"X-User-Id": str(user_id)}
+    return {"Authorization": f"Bearer {create_access_token(user_id)}"}
 
 
 @pytest.fixture()
-def client():
+def client(monkeypatch):
+    monkeypatch.setattr(
+        security,
+        "get_settings",
+        lambda: SimpleNamespace(
+            jwt_secret_key=SecretStr("test-only-" + "e" * 64),
+            jwt_access_token_expire_minutes=120,
+        ),
+    )
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            """CREATE TABLE users (
+                id INTEGER PRIMARY KEY, username TEXT NOT NULL, password_hash TEXT NOT NULL,
+                nickname TEXT NOT NULL, phone TEXT NOT NULL,
+                avatar_url TEXT NOT NULL DEFAULT '/static/avatars/default.png',
+                role TEXT NOT NULL DEFAULT 'user', is_active BOOLEAN NOT NULL DEFAULT 1,
+                banned_at DATETIME, banned_reason TEXT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)"""
+        )
+        conn.exec_driver_sql(
+            """INSERT INTO users (id, username, password_hash, nickname, phone, role, is_active)
+            VALUES (1, 'admin01', 'h', '平台管理员', '13800000001', 'admin', 1),
+                   (2, 'lin_stu', 'h', '林同学', '13800000002', 'user', 1),
+                   (3, 'zhou_stu', 'h', '周同学', '13800000003', 'user', 1),
+                   (4, 'chen_stu', 'h', '陈同学', '13800000004', 'user', 1),
+                   (5, 'spam_usr', 'h', '测试封禁号', '13800000005', 'user', 0)"""
+        )
+    Errand.__table__.create(engine)
     testing_session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=True)
 
     with testing_session() as db:
-        db.add_all(
-            [
-                User(id=1, nickname="平台管理员", phone="13800000001", role="admin"),
-                User(id=2, nickname="林同学", phone="13800000002"),
-                User(id=3, nickname="周同学", phone="13800000003"),
-                User(id=4, nickname="陈同学", phone="13800000004"),
-                User(
-                    id=5,
-                    nickname="测试封禁号",
-                    phone="13800000005",
-                    is_active=False,
-                ),
-            ]
-        )
         db.add_all(
             [
                 Errand(
@@ -100,6 +120,20 @@ def client():
                     completed_at=datetime(2026, 11, 21, 3, 45, 0),
                     created_at=datetime(2026, 11, 21, 3, 0, 0),
                 ),
+                Errand(
+                    id=305,
+                    publisher_id=2,
+                    accepter_id=None,
+                    start_location="违规测试起点",
+                    end_location="违规测试终点",
+                    fee_cents=900,
+                    item_desc="被管理员下架的跑腿任务。",
+                    contact_info="13800000002",
+                    status="pending",
+                    moderation_status="taken_down",
+                    taken_down_reason="信息不合规",
+                    created_at=datetime(2026, 11, 20, 3, 0, 0),
+                ),
             ]
         )
         db.commit()
@@ -113,7 +147,8 @@ def client():
 
     api_app = FastAPI()
     register_exception_handlers(api_app)
-    api_app.include_router(errand_router, prefix="/api/v1/errands")
+    api_app.include_router(errand_router, prefix=API)
+    api_app.include_router(personal_router, prefix=PERSONAL_API)
 
     api_app.dependency_overrides[get_db] = override_get_db
     with TestClient(api_app, raise_server_exceptions=False) as test_client:
@@ -300,3 +335,51 @@ def test_pagination_meta(client):
     assert data["page_size"] == 1
     assert data["total"] == 2
     assert len(data["items"]) == 1
+
+
+def test_personal_errands_list_and_detail(client):
+    published = client.get(
+        PERSONAL_API,
+        params={"participation": "published"},
+        headers=_headers(2),
+    )
+    assert published.status_code == 200
+    items = published.json()["data"]["items"]
+    assert [item["id"] for item in items] == ["304", "305"]
+    taken_down = items[1]
+    assert taken_down["moderation_status"] == "taken_down"
+    assert taken_down["taken_down_reason"] == "信息不合规"
+    assert taken_down["contact_info"] is None
+    assert taken_down["publisher_id"] == "2"
+    assert taken_down["publisher_nickname"] == "林同学"
+
+    accepted = client.get(
+        PERSONAL_API,
+        params={"participation": "accepted", "keyword": "打印"},
+        headers=_headers(2),
+    )
+    assert accepted.status_code == 200
+    assert [item["id"] for item in accepted.json()["data"]["items"]] == ["302"]
+    assert accepted.json()["data"]["items"][0]["accepter_id"] == "2"
+    assert accepted.json()["data"]["items"][0]["accepter_nickname"] == "林同学"
+
+    detail_ok = client.get(f"{PERSONAL_API}/302", headers=_headers(2))
+    assert detail_ok.status_code == 200
+    assert detail_ok.json()["data"]["contact_info"] == "13800000003"
+
+    detail_taken_down = client.get(f"{PERSONAL_API}/305", headers=_headers(2))
+    assert detail_taken_down.status_code == 200
+    assert detail_taken_down.json()["data"]["taken_down_reason"] == "信息不合规"
+    assert detail_taken_down.json()["data"]["contact_info"] is None
+
+    foreign = client.get(f"{PERSONAL_API}/301", headers=_headers(2))
+    assert foreign.status_code == 403
+
+    assert client.get(PERSONAL_API).status_code == 401
+
+
+def test_errand_routes_mounted_in_main_app():
+    paths = set(main_app.openapi()["paths"])
+    assert "/api/v1/errands" in paths
+    assert "/api/v1/users/me/errands" in paths
+    assert "/api/v1/users/me/errands/{errand_id}" in paths

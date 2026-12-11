@@ -1,24 +1,25 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, status
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Path, Query, status
 
+from app.core.dependencies import CurrentUser, OptionalUser, SessionDep
 from app.core.response import ApiResponse, success_response
 from app.modules.errand import service
-from app.modules.errand.database import get_db
-from app.modules.errand.dependencies import get_current_user, get_optional_user
-from app.modules.errand.models import User
 from app.modules.errand.schemas import (
     ErrandCreateInput,
     ErrandDetail,
     ErrandPage,
     ErrandStatus,
     HallStatus,
+    Participation,
+    PersonalErrandItem,
+    PersonalErrandPage,
     SortField,
     SortOrder,
 )
 
 router = APIRouter(tags=["Errands"])
+personal_router = APIRouter(tags=["My Errands"])
 
 COMMON_ERROR_RESPONSES = {
     401: {"model": ApiResponse[None], "description": "未登录或身份无效"},
@@ -35,13 +36,13 @@ COMMON_ERROR_RESPONSES = {
     description="公开任务大厅，仅展示待接单与进行中的任务，支持关键词检索与分页。",
 )
 def list_errands(
+    db: SessionDep,
     page: Annotated[int, Query(ge=1, description="页码，从 1 开始")] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     keyword: Annotated[str | None, Query(max_length=100)] = None,
     status_filter: Annotated[HallStatus | None, Query(alias="status")] = None,
     sort: SortField = "created_at",
     order: SortOrder = "desc",
-    db: Session = Depends(get_db),
 ):
     keyword_value = keyword.strip() if keyword else None
     data = service.list_hall(
@@ -66,8 +67,8 @@ def list_errands(
 )
 def create_errand(
     payload: ErrandCreateInput,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: CurrentUser,
+    db: SessionDep,
 ):
     return success_response(
         data=service.create(db, user, payload),
@@ -83,11 +84,11 @@ def create_errand(
     responses=COMMON_ERROR_RESPONSES,
 )
 def list_my_errands(
+    user: CurrentUser,
+    db: SessionDep,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     status_filter: Annotated[ErrandStatus | None, Query(alias="status")] = None,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
 ):
     data = service.list_mine(
         db,
@@ -107,11 +108,11 @@ def list_my_errands(
     responses=COMMON_ERROR_RESPONSES,
 )
 def list_accepted_errands(
+    user: CurrentUser,
+    db: SessionDep,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     status_filter: Annotated[ErrandStatus | None, Query(alias="status")] = None,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
 ):
     data = service.list_accepted(
         db,
@@ -123,6 +124,48 @@ def list_accepted_errands(
     return success_response(data=data)
 
 
+@personal_router.get(
+    "",
+    response_model=ApiResponse[PersonalErrandPage],
+    summary="个人中心跑腿列表",
+    responses=COMMON_ERROR_RESPONSES,
+)
+def list_personal_errands(
+    user: CurrentUser,
+    db: SessionDep,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    keyword: Annotated[str | None, Query(max_length=100)] = None,
+    status_filter: Annotated[ErrandStatus | None, Query(alias="status")] = None,
+    participation: Participation = "published",
+):
+    keyword_value = keyword.strip() if keyword else None
+    data = service.list_personal(
+        db,
+        user=user,
+        page=page,
+        page_size=page_size,
+        participation=participation,
+        status=status_filter,
+        keyword=keyword_value,
+    )
+    return success_response(data=data)
+
+
+@personal_router.get(
+    "/{errand_id}",
+    response_model=ApiResponse[PersonalErrandItem],
+    summary="个人中心跑腿详情",
+    responses=COMMON_ERROR_RESPONSES,
+)
+def get_personal_errand_detail(
+    errand_id: Annotated[int, Path(gt=0)],
+    user: CurrentUser,
+    db: SessionDep,
+):
+    return success_response(data=service.get_personal_detail(db, errand_id, user))
+
+
 @router.get(
     "/{errand_id}",
     response_model=ApiResponse[ErrandDetail],
@@ -132,8 +175,8 @@ def list_accepted_errands(
 )
 def get_errand_detail(
     errand_id: Annotated[int, Path(gt=0)],
-    viewer: User | None = Depends(get_optional_user),
-    db: Session = Depends(get_db),
+    viewer: OptionalUser,
+    db: SessionDep,
 ):
     viewer_id = viewer.id if viewer else None
     return success_response(data=service.get_detail(db, errand_id, viewer_id))
@@ -148,8 +191,8 @@ def get_errand_detail(
 )
 def accept_errand(
     errand_id: Annotated[int, Path(gt=0)],
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: CurrentUser,
+    db: SessionDep,
 ):
     return success_response(
         data=service.accept(db, user, errand_id),
@@ -166,8 +209,8 @@ def accept_errand(
 )
 def deliver_errand(
     errand_id: Annotated[int, Path(gt=0)],
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: CurrentUser,
+    db: SessionDep,
 ):
     return success_response(
         data=service.deliver(db, user, errand_id),
@@ -184,8 +227,8 @@ def deliver_errand(
 )
 def complete_errand(
     errand_id: Annotated[int, Path(gt=0)],
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: CurrentUser,
+    db: SessionDep,
 ):
     return success_response(
         data=service.complete(db, user, errand_id),
