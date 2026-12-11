@@ -1,6 +1,6 @@
 # 校园交易平台 · 前端工程（Vue 3 + Vite）
 
-本项目为校园交易平台前端工程（JavaScript），已完成基础框架搭建（项目初始化、请求封装、Pinia 状态管理、公共工具、全站路由守卫、双布局与通用组件），并基于本地 mock 数据完成失物招领、跑腿两个业务模块的完整页面与交互流转。
+本项目为校园交易平台前端工程（JavaScript），已完成全站基础框架（请求封装、Pinia 状态管理与会话恢复、公共工具、全站路由与角色守卫、双布局与通用组件），并已将**认证登录/注册、二手交易、失物招领、跑腿服务、个人中心与管理后台**全部对接至后端真实 API。
 
 ---
 
@@ -18,6 +18,9 @@ npm install
 
 # 启动本地开发服务器（默认 http://localhost:5173）
 npm run dev
+
+# 运行前端单元测试（路由安全重定向、接口适配与演示服务）
+npm test
 
 # 生产构建（输出至 dist/）
 npm run build
@@ -50,12 +53,20 @@ npm run preview
 frontend/src/
 ├── main.js                   # 入口：挂载 Pinia、Router、Element Plus（zh-cn），接入 401 跳转钩子
 ├── App.vue                   # 根路由出口 <router-view />
-├── api/                      # 接口封装层（页面只依赖此层，不直接引用 mock）
-│   ├── lostFound.js          # 失物招领：列表 / 详情 / 发布 / 完结
+├── api/                      # 真实接口封装层
+│   ├── auth.js               # 登录 / 注册（/auth/login、/auth/register）
+│   ├── user.js               # 当前用户资料查询与修改（/users/me）
+│   ├── lostFound.js          # 失物招领：列表 / 详情 / 带图发布 / 编辑 / 完结
 │   ├── errand.js             # 跑腿：列表 / 详情 / 发布 / 接单 / 送达 / 完成
-│   └── mock/                 # 本地 mock 数据源（后端就绪后替换为 request 调用）
-│       ├── lostFound.js
-│       └── errand.js
+│   ├── errand-adapter.js     # 跑腿查询参数清洗与响应字段展平适配
+│   └── mock/                 # 早期本地 mock 备份（当前真实流程已不引用）
+├── features/profile-admin/   # 个人中心（我的发布/接单）与管理后台共用模块
+│   ├── api.js                # 真实 /users/me/* 与 /admin/* 请求封装（可选演示模式）
+│   ├── adapter.js            # 对齐 docs/admin-api.md 的 PATCH /status 与字段归一化
+│   ├── AdminUserManager.vue  # 后台用户查询、封禁与解封
+│   ├── AdminContentManager.vue # 后台三类内容巡查、违规下架、恢复与逻辑删除
+│   ├── PersonalContentList.vue # 个人中心我的发布与我的接单列表
+│   └── ContentDetailView.vue # 个人与后台私有记录详情页
 ├── styles/
 │   ├── variables.css         # Editorial 暖调纸感设计令牌（暖棕咖强调色，覆写 Element Plus 变量）
 │   └── global.css            # 全局基础样式、.ct-page 版心与骨架工具类
@@ -72,16 +83,17 @@ frontend/src/
 │   ├── ImageUploadField.vue  # 图片上传（本地预览 + 可移除，选填）
 │   └── EditorialIllustration.vue # 编辑部风格插画（stamp/books/lost-found/errands 等场景）
 ├── router/index.js           # 全站路由表与权限守卫（requiresAuth / requiresAdmin / guestOnly）
-├── stores/auth.js            # 用户认证与资料 Pinia Store（含 localStorage 持久化）
+├── stores/auth.js            # 用户认证与资料 Pinia Store（含 localStorage 持久化与 hydrateSession）
 ├── utils/
 │   ├── request.js            # Axios 实例、Token 注入、FormData 兼容与统一错误处理
+│   ├── redirect.js           # 安全站内跳转校验（防开放重定向与越权跳 /admin）
 │   └── format.js             # 金额分↔元防精度误差转换、UTC 时间转本地时间
 └── views/                    # 按模块隔离，避免多人并行开发冲突
     ├── auth/                 # 登录/注册（/login）
     ├── home/                 # 首页（/）
-    ├── products/             # 商品大厅、发布商品、商品详情（/products*）
-    ├── lost-found/           # 失物信息大厅、发布失物、信息详情（/lost-found*）
-    ├── errands/              # 跑腿任务大厅、发布跑腿、任务详情（/errands*）
+    ├── products/             # 商品大厅、发布商品、商品详情（含卖家下架）
+    ├── lost-found/           # 失物信息大厅、发布/编辑失物、信息详情
+    ├── errands/              # 跑腿任务大厅、发布跑腿、任务详情
     ├── profile/              # 个人中心、我的发布、我的接单任务（/profile*）
     ├── admin/                # 后台用户与内容管理（/admin/*）
     └── error/                # 404 兜底页
@@ -219,19 +231,12 @@ const fetchList = () => { /* 请求后端列表 */ }
 
 ---
 
-## 6. 接口对接（mock → 真实接口）
+## 6. 真实接口对接与适配说明
 
-失物招领、跑腿两个模块的接口封装已按「页面只依赖 `src/api/*.js`，不直接引用 mock」的方式组织：
+全站业务接口已全部接入 `request`（统一代理 `/api/v1`）：
 
-```text
-src/api/
-├── lostFound.js   # fetchLostFoundList / fetchLostFoundDetail / createLostFoundItem / resolveLostFoundItem
-├── errand.js      # fetchErrandList / fetchErrandDetail / createErrand / acceptErrand / deliverErrand / completeErrand
-└── mock/
-    ├── lostFound.js   # 本地 mock 数据与状态流转（含若干条演示数据）
-    └── errand.js      # 本地 mock 数据与状态流转
-```
-
-- 每个封装函数内部目前返回 mock 结果，并以 `// TODO(阶段3): return request.get(...)` 标注了对应的真实请求。
-- 后端按 [接口契约](../docs/api-contract.md) 实现后，只需把 `src/api/*.js` 里的 mock 调用替换为注释中的 `request` 调用，**页面与组件代码无需改动**（返回结构保持一致：直接返回业务 `data`）。
-- mock 已对权限做了简化（例如失物「认领」未区分失主发起与发布者确认），联调时以契约第 5 节权限规则为准，并按后端实现同步微调按钮显隐逻辑。
+- **认证与资料**：`src/api/auth.js`、`src/api/user.js` 对接 `/auth/login`、`/auth/register`、`/users/me`；页面刷新时由 `useAuthStore().hydrateSession()` 自动校验登录态并同步最新角色/封禁状态。
+- **二手交易**：`src/views/products/productApi.js` 对接 `/products` 列表、详情、发布与卖家下架（`PUT /products/{id}/off-shelf`）。
+- **失物招领**：`src/api/lostFound.js` 对接 `/lost-found`（支持 `FormData` 带图发布 `/lost-found/with-image`、编辑与发布者完结）。
+- **跑腿服务**：`src/api/errand.js` 与 `errand-adapter.js` 对接 `/errands` 全流转接口，自动过滤空查询参数并将嵌套 `publisher`/`accepter` 字段展平。
+- **个人中心与管理后台**：`src/features/profile-admin/api.js` 与 `adapter.js` 默认走真实后端（`/users/me/{kind}` 与 `/admin/*`，遵循 [管理后台契约](../docs/admin-api.md) 的 `PATCH .../status` 规范）；仅在本地 `.env.local` 显式设置 `VITE_PROFILE_ADMIN_MOCK=true` 时才开启纯前端演示入口。
