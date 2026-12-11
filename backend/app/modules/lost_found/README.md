@@ -40,6 +40,18 @@ docker compose exec mysql mysql -u root -p -e "SOURCE /tmp/01_lost_found_images.
 
 使用本机 MySQL 时，登录后用 `SOURCE` 执行同一个 SQL 文件即可。迁移为原表添加可空的图片字段，已有失物记录继续可查询。
 
+在已有数据库上执行迁移前，先确认照片字段和约束。两列应为允许空值的 `varchar(32)` 和 `mediumblob`，并有启用的 `chk_lost_found_image` 约束。若只存在部分定义，先与数据库负责人核对该环境的迁移记录。
+
+```sql
+SHOW COLUMNS FROM campus_trading_platform.lost_found_items
+WHERE Field IN ('image_content_type', 'image_data');
+
+SELECT ENFORCED FROM information_schema.TABLE_CONSTRAINTS
+WHERE TABLE_SCHEMA = 'campus_trading_platform'
+  AND TABLE_NAME = 'lost_found_items'
+  AND CONSTRAINT_NAME = 'chk_lost_found_image';
+```
+
 ## 主应用接入
 
 普通路由和个人路由均由 `app/api/v1/router.py` 挂载。模块使用团队的 `SessionDep`、`CurrentUser` 和 `OptionalUser`，写入由公共事务工作单元提交。发布者 ID 从已认证用户获取，编辑和完结仍须通过本模块的发布者权限与状态检查。
@@ -56,3 +68,21 @@ docker compose exec mysql mysql -u root -p -e "SOURCE /tmp/01_lost_found_images.
 ```
 
 回归测试使用临时 SQLite，覆盖分页与筛选、本人操作权限、下架与完结后的隐私、有图和无图发布、无效文件、发布失败回滚和同时完结。使用完成迁移的本地 MySQL，可设置 `RUN_MYSQL_INTEGRATION=1`，运行 `pytest -q tests/test_lost_found_mysql.py` 验证主应用、真实登录及图片读写。
+
+## 系统联调数据
+
+在本地开发库导入团队种子数据，执行图片迁移，并按团队说明初始化测试账号。启动后端后，在 `backend/` 目录运行以下命令。端口按本机实际启动端口填写。脚本向本机 API 提交测试记录，密码由终端提示输入。
+
+```powershell
+python -m scripts.seed_lost_found_demo --port 8000
+```
+
+在页面搜索 `成员9联调#1` 即可定位本批次的数据。
+
+| 发布者 | 记录 | 初始状态 | 验收用途 |
+| --- | --- | --- | --- |
+| `lin_stu` | 蓝色校园卡 | 待认领，有测试照片 | 查看图片，编辑或完结，使用 `zhou_stu` 验证跨账号权限 |
+| `zhou_stu` | 黑色折叠伞 | 寻找中，无照片 | 验证寻物分类、搜索和无图详情 |
+| `lin_stu` | 已找回的钥匙 | 已完结，无照片 | 验证联系方式隐藏及完结记录不可修改 |
+
+同批次再次运行会复用已有记录。需要一套全新可操作的数据时，传入 `--batch 2` 或其他新批次号。
