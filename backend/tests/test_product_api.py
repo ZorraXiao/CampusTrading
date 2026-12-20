@@ -159,6 +159,10 @@ def test_public_product_list_and_detail(client):
     assert off_shelf_detail.status_code == 200
     assert off_shelf_detail.json()["data"]["contact_info"] is None
 
+    # A moderation takedown must disappear from public detail URLs too.
+    taken_down_detail = client.get(f"{API}/104")
+    assert taken_down_detail.status_code == 404
+
 
 def test_create_product_uses_authenticated_seller_id(client):
     payload = {

@@ -266,7 +266,7 @@ def get_product_detail(db: Session, product_id: int) -> ProductDetailData | None
         FROM products p
         JOIN users u ON p.seller_id = u.id
         JOIN product_categories c ON p.category_id = c.id
-        WHERE p.id = :id AND p.is_deleted = 0
+        WHERE p.id = :id AND p.is_deleted = 0 AND p.moderation_status = 'normal'
         """
     )
     row = db.execute(sql, {"id": product_id}).mappings().first()
